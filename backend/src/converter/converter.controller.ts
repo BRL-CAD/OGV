@@ -3,6 +3,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ConverterService } from './converter.service';
 import { multerConfig } from './config/multer.config';
 import { ConversionRequestDto } from './dto';
+import { validateUploadedFile } from '../constants/ValidMIME';
 import { Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -19,6 +20,27 @@ export class ConverterController {
     @Res() res: Response
   ): Promise<void> {
     try {
+      if (!file) {
+        res.status(400).json({ message: 'Invalid or missing model file' });
+        return;
+      }
+
+      const fileCheck = validateUploadedFile(file, {
+        allowImages: false,
+        verifyContent: true,
+      });
+      if (!fileCheck.valid) {
+        try {
+          if (file.path && fs.existsSync(file.path)) {
+            fs.unlinkSync(file.path);
+          }
+        } catch (err) {
+          console.error('Failed to delete rejected file:', err);
+        }
+        res.status(400).json({ message: fileCheck.reason || 'Invalid model file format' });
+        return;
+      }
+
       let outputFormats: string[];
       if (!body.outputFormat) {
         res.status(400).json({ message: 'outputFormat is required' });

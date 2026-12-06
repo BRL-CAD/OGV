@@ -2,7 +2,7 @@
 import { Injectable } from '@nestjs/common';
 import { UploadRequestDto } from './dto/UploadRequest.dto';
 import { createError400 } from 'src/utils/Error400';
-import { InputFormats, ValidImageFormats } from 'src/constants';
+import { validateUploadedFile } from 'src/constants/ValidMIME';
 import cloudinary from './config/cloudinary.config';
 import { ConverterService } from 'src/converter/converter.service';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -37,15 +37,20 @@ export class UploadService {
       }
     }
 
-    const fileExt = request.file.originalname.split('.').pop()?.toLowerCase() || '';
-    const isValidFileFormat = InputFormats.includes(fileExt);
-    if (!isValidFileFormat) {
-      return createError400(`Invalid file format`);
+    const modelCheck = validateUploadedFile(request.file, {
+      allowImages: false,
+      verifyContent: true,
+    });
+    if (!modelCheck.valid) {
+      return createError400(modelCheck.reason || 'Invalid file format');
     }
-    const thumbnailExt = request.thumbnailImage.originalname.split('.').pop()?.toLowerCase() || '';
-    const isValidThumbnailFormat = ValidImageFormats.includes(thumbnailExt);
-    if (!isValidThumbnailFormat) {
-      return createError400(`Invalid thumbnail format`);
+
+    const thumbnailCheck = validateUploadedFile(request.thumbnailImage, {
+      allowImages: true,
+      verifyContent: true,
+    });
+    if (!thumbnailCheck.valid || thumbnailCheck.category !== 'image') {
+      return createError400(thumbnailCheck.reason || 'Invalid thumbnail format');
     }
 
     return { success: true };

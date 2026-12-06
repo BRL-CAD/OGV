@@ -12,7 +12,6 @@ export const InputFormats = [
   'fbx',
   'json',
   'assbin',
-  'fbx',
   'g',
 ];
 export const OutputFormats = [
@@ -29,7 +28,6 @@ export const OutputFormats = [
   'fbx',
   'json',
   'assbin',
-  'fbx',
   'g',
 ];
 export const MaxFileSize = 20 * 1024 * 1024;

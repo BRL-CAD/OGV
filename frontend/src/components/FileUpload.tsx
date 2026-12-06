@@ -25,7 +25,7 @@ export const FileUpload = ({ setFileInformation, fileInformation }: Props) => {
       if (acceptedFiles.length > 0) {
         const file = acceptedFiles[0];
         const fileName = file.name;
-        const fileExtension = fileName.split('.').pop() || '';
+        const fileExtension = (fileName.split('.').pop() || '').toLowerCase();
 
         if (file.size > MaxFileSize) {
           toast.error('File size exceeds limit');
@@ -68,6 +68,47 @@ export const FileUpload = ({ setFileInformation, fileInformation }: Props) => {
     },
     accept: {
       'application/octet-stream': InputFormats.map((ext) => `.${ext}`),
+      'model/obj': ['.obj'],
+      'model/stl': ['.stl'],
+      'model/x.stl-ascii': ['.stl'],
+      'model/x.stl-binary': ['.stl'],
+      'model/ply': ['.ply'],
+      'model/vrml': ['.vrml'],
+      'model/3mf': ['.3mf'],
+      'model/x': ['.x'],
+      'model/x3d+xml': ['.x3d'],
+      'model/vnd.collada+xml': ['.dae'],
+      'model/fbx': ['.fbx'],
+      'model/vnd.assetimport': [
+        '.3ds',
+        '.3mf',
+        '.dae',
+        '.fbx',
+        '.x',
+        '.x3d',
+        '.assbin',
+        '.json',
+      ],
+      'model/vnd.brlcad+asc': ['.asc'],
+      'model/vnd.brlcad+binary': ['.g'],
+      'text/plain': InputFormats.map((ext) => `.${ext}`),
+      'application/sla': ['.stl'],
+      'application/vnd.ms-pki.stl': ['.stl'],
+      'application/ply': ['.ply'],
+      'x-world/x-vrml': ['.vrml'],
+      'application/xml': ['.dae', '.x3d'],
+      'text/xml': ['.dae', '.x3d'],
+      'application/zip': ['.3mf'],
+      'application/x-zip-compressed': ['.3mf'],
+      'application/vnd.ms-package.3dmanufacturing-3dmodel+xml': ['.3mf'],
+      'application/vnd.ms-3mfdocument': ['.3mf'],
+      'application/pgp-keys': ['.asc'],
+      'image/x-3ds': ['.3ds'],
+      'application/x-3ds': ['.3ds'],
+      'application/x-fbx': ['.fbx'],
+      'application/json': ['.json'],
+      'text/json': ['.json'],
+      'application/x-brlcad': ['.g'],
     },
     multiple: false,
     maxFiles: 1,
@@ -110,7 +151,7 @@ export const FileUpload = ({ setFileInformation, fileInformation }: Props) => {
     }
 
     const fileName = file.name;
-    const fileExtension = fileName.split('.').pop() || '';
+    const fileExtension = (fileName.split('.').pop() || '').toLowerCase();
     if (!InputFormats.includes(fileExtension)) {
       toast.error('Invalid input format');
       setFileInformation({ ...fileInformation, file: null });

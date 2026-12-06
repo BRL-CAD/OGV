@@ -1,6 +1,6 @@
 import { diskStorage, FileFilterCallback } from 'multer';
-import { InputFormats } from '../../constants';
-import { StorageConfig } from 'src/config/storage.config';
+import { StorageConfig } from '../../config/storage.config';
+import { validateUploadedFile } from '../../constants/ValidMIME';
 
 export const multerConfig = {
   storage: diskStorage({
@@ -15,10 +15,8 @@ export const multerConfig = {
   },
 
   fileFilter: (req: Request, file: Express.Multer.File, callback: FileFilterCallback) => {
-    const ext: string = file.originalname.split('.').pop()?.toLowerCase() || '';
-    const isValid = InputFormats.includes(ext);
-
-    if (!isValid) {
+    const check = validateUploadedFile(file, { allowImages: false });
+    if (!check.valid) {
       return callback(null, false);
     }
 

@@ -1,5 +1,6 @@
 export const InputFormats = [
   'obj',
+  'stl',
   'ply',
   'vrml',
   '3mf',
@@ -7,7 +8,9 @@ export const InputFormats = [
   'x',
   'x3d',
   '3ds',
+  'dae',
   'fbx',
+  'json',
   'assbin',
   'g',
 ];
