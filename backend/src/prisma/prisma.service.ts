@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { UploadModel } from '@prisma/client';
+import { getRequiredEnv } from '../config/env.validation';
 
 type UploadModelWithoutIP = Omit<UploadModel, 'userIP'>;
 
@@ -10,7 +11,7 @@ export class PrismaService extends PrismaClient {
     super({
       datasources: {
         db: {
-          url: process.env.DATABASE_URL,
+          url: getRequiredEnv('DATABASE_URL'),
         },
       },
     });
