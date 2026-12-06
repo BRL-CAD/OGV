@@ -184,8 +184,71 @@ function isValidBrlcadHeader(header: Buffer): boolean {
   return isV5 || isV4;
 }
 
-function stripUtf8Bom(text: string): string {
+function decodeUtf16Be(buf: Buffer): string {
+  const evenLen = buf.length - (buf.length % 2);
+  const copy = Buffer.from(buf.subarray(0, evenLen));
+  copy.swap16();
+  return copy.toString('utf16le');
+}
+
+function decodeUtf16Le(buf: Buffer): string {
+  const evenLen = buf.length - (buf.length % 2);
+  return buf.subarray(0, evenLen).toString('utf16le');
+}
+
+function decodeHeaderText(header: Buffer): string {
+  if (matchesHeaderBytes(header, [0xef, 0xbb, 0xbf])) {
+    return header.subarray(3).toString('utf8');
+  }
+  if (matchesHeaderBytes(header, [0xff, 0xfe])) {
+    return decodeUtf16Le(header.subarray(2));
+  }
+  if (matchesHeaderBytes(header, [0xfe, 0xff])) {
+    return decodeUtf16Be(header.subarray(2));
+  }
+  if (header.length >= 4 && header[0] === 0x3c && header[1] === 0x00 && header[3] === 0x00) {
+    return decodeUtf16Le(header);
+  }
+  if (header.length >= 4 && header[0] === 0x00 && header[1] === 0x3c && header[2] === 0x00) {
+    return decodeUtf16Be(header);
+  }
+  const text = header.toString('utf8');
   return text.startsWith('\uFEFF') ? text.slice(1) : text;
+}
+
+function findDoctypeEnd(rest: string): number {
+  let quote: '"' | "'" | null = null;
+  let bracketDepth = 0;
+
+  for (let i = 9; i < rest.length; i++) {
+    const ch = rest[i];
+    if (quote) {
+      if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (bracketDepth > 0 && rest.startsWith('<!--', i)) {
+      const commentEnd = rest.indexOf('-->', i + 4);
+      if (commentEnd === -1) return -1;
+      i = commentEnd + 2;
+    } else if (bracketDepth > 0 && rest.startsWith('<?', i)) {
+      const piEnd = rest.indexOf('?>', i + 2);
+      if (piEnd === -1) return -1;
+      i = piEnd + 1;
+    } else if (ch === '[') {
+      bracketDepth++;
+    } else if (ch === ']' && bracketDepth > 0) {
+      bracketDepth--;
+    } else if (ch === '>' && bracketDepth === 0) {
+      return i + 1;
+    }
+  }
+
+  return -1;
 }
 
 function stripXmlProlog(text: string): string {
@@ -200,9 +263,9 @@ function stripXmlProlog(text: string): string {
       if (end === -1) break;
       rest = rest.slice(end + 2).trimStart();
     } else if (rest.startsWith('<!doctype')) {
-      const end = rest.indexOf('>');
+      const end = findDoctypeEnd(rest);
       if (end === -1) break;
-      rest = rest.slice(end + 1).trimStart();
+      rest = rest.slice(end).trimStart();
     } else {
       break;
     }
@@ -210,7 +273,11 @@ function stripXmlProlog(text: string): string {
   return rest;
 }
 
-function isDisallowedModelPayload(header: Buffer, allowZipContainer: boolean): boolean {
+function isDisallowedModelPayload(
+  header: Buffer,
+  decodedTrimmed: string,
+  allowZipContainer: boolean
+): boolean {
   if (matchesHeaderBytes(header, [0x7f, 0x45, 0x4c, 0x46])) {
     return true;
   }
@@ -226,11 +293,10 @@ function isDisallowedModelPayload(header: Buffer, allowZipContainer: boolean): b
     return true;
   }
 
-  const trimmed = stripUtf8Bom(header.toString('utf8')).trimStart();
-  const lower = trimmed.toLowerCase();
+  const lower = decodedTrimmed.toLowerCase();
   return (
-    trimmed.startsWith('%PDF-') ||
-    trimmed.startsWith('#!') ||
+    decodedTrimmed.startsWith('%PDF-') ||
+    decodedTrimmed.startsWith('#!') ||
     lower.startsWith('<?php') ||
     lower.startsWith('<!doctype html') ||
     lower.startsWith('<html') ||
@@ -246,12 +312,12 @@ export function hasValidContentSignature(ext: string, header: Buffer | null): bo
     return false;
   }
 
+  const trimmedText = decodeHeaderText(header).trimStart();
   const isImage = ValidImageFormats.includes(ext);
-  if (!isImage && isDisallowedModelPayload(header, ext === '3mf')) {
+  if (!isImage && isDisallowedModelPayload(header, trimmedText, ext === '3mf')) {
     return false;
   }
 
-  const trimmedText = stripUtf8Bom(header.toString('utf8')).trimStart();
   const lowerText = trimmedText.toLowerCase();
 
   switch (ext) {
@@ -348,8 +414,7 @@ export function validateUploadedFile(
         reason: `Unsupported MIME type '${file.mimetype || 'unknown'}' for .${ext} image file`,
       };
     }
-    const maxHeaderBytes = ext === 'dae' || ext === 'x3d' ? 65536 : 512;
-    if (verifyContent && !hasValidContentSignature(ext, readHeaderBytes(file, maxHeaderBytes))) {
+    if (verifyContent && !hasValidContentSignature(ext, readHeaderBytes(file))) {
       return {
         valid: false,
         extension: ext,

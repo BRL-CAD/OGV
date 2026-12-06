@@ -322,6 +322,75 @@ describe('ValidMIME validation', () => {
           { verifyContent: true }
         ).valid
       ).toBe(true);
+
+      const doctypeSubsetX3d = path.join(tmpDir, 'subset.x3d');
+      fs.writeFileSync(
+        doctypeSubsetX3d,
+        '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE X3D [<!ENTITY exporter "OGV>]">\n<!-- ]> inside subset -->\n]>\n<X3D profile="Interchange"/>\n'
+      );
+      expect(
+        validateUploadedFile(
+          {
+            originalname: 'subset.x3d',
+            mimetype: 'model/x3d+xml',
+            path: doctypeSubsetX3d,
+          },
+          { verifyContent: true }
+        ).valid
+      ).toBe(true);
+
+      const utf16Xml = '<?xml version="1.0" encoding="UTF-16"?>\n<X3D profile="Interchange"/>\n';
+      const utf16LePath = path.join(tmpDir, 'scene-le.x3d');
+      fs.writeFileSync(
+        utf16LePath,
+        Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(utf16Xml, 'utf16le')])
+      );
+      expect(
+        validateUploadedFile(
+          {
+            originalname: 'scene-le.x3d',
+            mimetype: 'model/x3d+xml',
+            path: utf16LePath,
+          },
+          { verifyContent: true }
+        ).valid
+      ).toBe(true);
+
+      const utf16BePayload = Buffer.from(
+        '<?xml version="1.0" encoding="UTF-16BE"?>\n<COLLADA version="1.4.1"/>\n',
+        'utf16le'
+      );
+      utf16BePayload.swap16();
+      const utf16BePath = path.join(tmpDir, 'model-be.dae');
+      fs.writeFileSync(utf16BePath, Buffer.concat([Buffer.from([0xfe, 0xff]), utf16BePayload]));
+      expect(
+        validateUploadedFile(
+          {
+            originalname: 'model-be.dae',
+            mimetype: 'model/vnd.collada+xml',
+            path: utf16BePath,
+          },
+          { verifyContent: true }
+        ).valid
+      ).toBe(true);
+
+      const bomlessUtf16Le = Buffer.from('<?xml version="1.0"?>\n<COLLADA/>', 'utf16le');
+      expect(hasValidContentSignature('dae', bomlessUtf16Le)).toBe(true);
+
+      const spoofedUtf16Html = Buffer.concat([
+        Buffer.from([0xff, 0xfe]),
+        Buffer.from('<html><script>alert(1)</script></html>', 'utf16le'),
+      ]);
+      expect(
+        validateUploadedFile(
+          {
+            originalname: 'spoof-utf16.dae',
+            mimetype: 'application/xml',
+            buffer: spoofedUtf16Html,
+          },
+          { verifyContent: true }
+        ).valid
+      ).toBe(false);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
