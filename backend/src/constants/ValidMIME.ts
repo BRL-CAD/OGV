@@ -27,26 +27,53 @@ export const ValidModelMimeTypes: Record<string, readonly string[]> = {
     'model/3mf',
     'application/vnd.ms-package.3dmanufacturing-3dmodel+xml',
     'application/vnd.ms-3mfdocument',
+    'model/vnd.assetimport',
     'application/zip',
     'application/x-zip-compressed',
     GENERIC_TEXT_MIME,
     GENERIC_BINARY_MIME,
   ],
-  asc: [GENERIC_TEXT_MIME, 'application/pgp-keys', GENERIC_BINARY_MIME],
-  x: ['model/x', GENERIC_TEXT_MIME, GENERIC_BINARY_MIME],
-  x3d: ['model/x3d+xml', 'application/xml', 'text/xml', GENERIC_TEXT_MIME, GENERIC_BINARY_MIME],
-  '3ds': ['image/x-3ds', 'application/x-3ds', GENERIC_TEXT_MIME, GENERIC_BINARY_MIME],
-  dae: [
-    'model/vnd.collada+xml',
+  asc: [GENERIC_TEXT_MIME, 'model/vnd.brlcad+asc', 'application/pgp-keys', GENERIC_BINARY_MIME],
+  x: ['model/x', 'model/vnd.assetimport', GENERIC_TEXT_MIME, GENERIC_BINARY_MIME],
+  x3d: [
+    'model/x3d+xml',
+    'model/vnd.assetimport',
     'application/xml',
     'text/xml',
     GENERIC_TEXT_MIME,
     GENERIC_BINARY_MIME,
   ],
-  fbx: ['application/x-fbx', 'model/fbx', GENERIC_TEXT_MIME, GENERIC_BINARY_MIME],
-  json: ['application/json', 'text/json', GENERIC_TEXT_MIME, GENERIC_BINARY_MIME],
-  assbin: [GENERIC_BINARY_MIME, GENERIC_TEXT_MIME],
-  g: ['application/x-brlcad', GENERIC_TEXT_MIME, GENERIC_BINARY_MIME],
+  '3ds': [
+    'image/x-3ds',
+    'application/x-3ds',
+    'model/vnd.assetimport',
+    GENERIC_TEXT_MIME,
+    GENERIC_BINARY_MIME,
+  ],
+  dae: [
+    'model/vnd.collada+xml',
+    'model/vnd.assetimport',
+    'application/xml',
+    'text/xml',
+    GENERIC_TEXT_MIME,
+    GENERIC_BINARY_MIME,
+  ],
+  fbx: [
+    'application/x-fbx',
+    'model/fbx',
+    'model/vnd.assetimport',
+    GENERIC_TEXT_MIME,
+    GENERIC_BINARY_MIME,
+  ],
+  json: [
+    'application/json',
+    'text/json',
+    'model/vnd.assetimport',
+    GENERIC_TEXT_MIME,
+    GENERIC_BINARY_MIME,
+  ],
+  assbin: ['model/vnd.assetimport', GENERIC_BINARY_MIME, GENERIC_TEXT_MIME],
+  g: ['model/vnd.brlcad+binary', 'application/x-brlcad', GENERIC_TEXT_MIME, GENERIC_BINARY_MIME],
 };
 
 export const ValidImageMimeTypes: Record<string, readonly string[]> = {
@@ -141,6 +168,22 @@ function matchesHeaderBytes(buf: Buffer, expected: readonly number[], offset = 0
   return expected.every((byte, idx) => buf[offset + idx] === byte);
 }
 
+function isValidBrlcadHeader(header: Buffer): boolean {
+  const isV5 =
+    header.length >= 8 &&
+    header[0] === 0x76 &&
+    header[7] === 0x35 &&
+    (header[1] & 0x03) === 0x01 &&
+    (header[1] & 0xe0) === 0x00 &&
+    (header[2] & 0xe7) === 0x00 &&
+    (header[3] & 0xe7) === 0x00 &&
+    header[4] === 0x00 &&
+    header[5] === 0x00 &&
+    header[6] === 0x01;
+  const isV4 = header.length >= 4 && header[0] === 0x49 && header[2] === 0x76 && header[3] === 0x34;
+  return isV5 || isV4;
+}
+
 function stripUtf8Bom(text: string): string {
   return text.startsWith('\uFEFF') ? text.slice(1) : text;
 }
@@ -232,8 +275,18 @@ export function hasValidContentSignature(ext: string, header: Buffer | null): bo
       return header.toString('ascii', 0, 4) === 'xof ';
     case '3ds':
       return matchesHeaderBytes(header, [0x4d, 0x4d]);
+    case 'fbx':
+      return (
+        header.toString('ascii', 0, 18) === 'Kaydara FBX Binary' ||
+        lowerText.startsWith(';') ||
+        lowerText.startsWith('fbxheaderextension')
+      );
+    case 'assbin':
+      return header.toString('ascii', 0, 19) === 'ASSIMP.binary-dump.';
     case 'asc':
-      return !trimmedText.startsWith('-----BEGIN PGP');
+      return !trimmedText.startsWith('-----BEGIN PGP') && !header.includes(0x00);
+    case 'g':
+      return isValidBrlcadHeader(header);
     case 'png':
       return matchesHeaderBytes(header, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     case 'jpg':

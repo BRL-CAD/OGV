@@ -23,7 +23,7 @@ const REPRESENTATIVE_SAMPLES: Record<string, Buffer> = {
   ply: Buffer.from('ply\nformat ascii 1.0\nelement vertex 3\nend_header\n'),
   vrml: Buffer.from('#VRML V2.0 utf8\nShape { geometry Box {} }\n'),
   '3mf': Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]),
-  asc: Buffer.from('0.0 0.0 0.0\n1.0 0.0 0.0\n0.0 1.0 0.0\n'),
+  asc: Buffer.from('title {Untitled BRL-CAD Database}\nunits mm\n'),
   x: Buffer.from('xof 0302txt 0032\nHeader { 1; 0; 1; }\n'),
   x3d: Buffer.from('<?xml version="1.0" encoding="UTF-8"?>\n<X3D profile="Interchange"/>\n'),
   '3ds': Buffer.from([0x4d, 0x4d, 0x10, 0x00, 0x00, 0x00, 0x02, 0x00]),
@@ -31,7 +31,7 @@ const REPRESENTATIVE_SAMPLES: Record<string, Buffer> = {
   fbx: Buffer.from('Kaydara FBX Binary  \x00\x1a\x00'),
   json: Buffer.from('{"meshes": [], "vertices": []}'),
   assbin: Buffer.from('ASSIMP.binary-dump.\x00\x01\x00\x00\x00'),
-  g: Buffer.from([0x76, 0x01, 0x00, 0x00, 0x00, 0x35, 0x00, 0x00]),
+  g: Buffer.from([0x76, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x35]),
 };
 
 describe('ValidMIME validation', () => {
@@ -174,6 +174,9 @@ describe('ValidMIME validation', () => {
     expect(isValidModelMimeType('stl', 'application/octet-stream')).toBe(true);
     expect(isValidModelMimeType('dae', 'application/xml')).toBe(true);
     expect(isValidModelMimeType('3mf', 'application/zip')).toBe(true);
+    expect(isValidModelMimeType('g', 'model/vnd.brlcad+binary')).toBe(true);
+    expect(isValidModelMimeType('asc', 'model/vnd.brlcad+asc')).toBe(true);
+    expect(isValidModelMimeType('dae', 'model/vnd.assetimport')).toBe(true);
     expect(isValidModelMimeType('g', '')).toBe(true);
   });
 
@@ -232,6 +235,13 @@ describe('ValidMIME validation', () => {
     expect(hasValidContentSignature('x', Buffer.from('invalid x header'))).toBe(false);
     expect(hasValidContentSignature('3ds', Buffer.from('invalid 3ds'))).toBe(false);
     expect(hasValidContentSignature('json', Buffer.from('<html>bad</html>'))).toBe(false);
+    expect(hasValidContentSignature('assbin', Buffer.from('not an assbin file'))).toBe(false);
+    expect(hasValidContentSignature('fbx', Buffer.from('not an fbx file'))).toBe(false);
+    expect(hasValidContentSignature('g', Buffer.from('not a brlcad database'))).toBe(false);
+    expect(
+      hasValidContentSignature('g', Buffer.from([0x49, 0x01, 0x76, 0x34, 0x00, 0x00, 0x00, 0x00]))
+    ).toBe(true);
+    expect(hasValidContentSignature('asc', Buffer.from('title\x00binary'))).toBe(false);
   });
 
   it('validates thumbnail image MIME types and signatures', () => {
