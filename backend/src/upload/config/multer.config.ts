@@ -1,12 +1,13 @@
 import { diskStorage, FileFilterCallback } from 'multer';
-import { InputFormats, ValidImageFormats } from 'src/constants';
+import { InputFormats, ValidImageFormats } from '../../constants';
+import { extractFileExtension, validateUploadedFile } from '../../constants/ValidMIME';
 import * as fs from 'fs';
-import { StorageConfig } from 'src/config/storage.config';
+import { StorageConfig } from '../../config/storage.config';
 
 export const multerConfig = {
   storage: diskStorage({
     destination: (req, file, callback) => {
-      const ext: string = file.originalname.split('.').pop()?.toLowerCase() || '';
+      const ext = extractFileExtension(file.originalname);
 
       let uploadPath: string;
 
@@ -33,11 +34,8 @@ export const multerConfig = {
   },
 
   fileFilter: (req: Request, file: Express.Multer.File, callback: FileFilterCallback) => {
-    const ext: string = file.originalname.split('.').pop()?.toLowerCase() || '';
-    const isValidModelFormat = InputFormats.includes(ext);
-    const isValidImageFormat = ValidImageFormats.includes(ext);
-
-    if (isValidModelFormat || isValidImageFormat) {
+    const check = validateUploadedFile(file, { allowImages: true });
+    if (check.valid) {
       return callback(null, true);
     }
 
