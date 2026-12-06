@@ -29,17 +29,24 @@ export const ValidModelMimeTypes: Record<string, readonly string[]> = {
     'application/vnd.ms-3mfdocument',
     'application/zip',
     'application/x-zip-compressed',
+    GENERIC_TEXT_MIME,
     GENERIC_BINARY_MIME,
   ],
   asc: [GENERIC_TEXT_MIME, 'application/pgp-keys', GENERIC_BINARY_MIME],
   x: ['model/x', GENERIC_TEXT_MIME, GENERIC_BINARY_MIME],
-  x3d: ['model/x3d+xml', 'application/xml', 'text/xml', GENERIC_BINARY_MIME],
-  '3ds': ['image/x-3ds', 'application/x-3ds', GENERIC_BINARY_MIME],
-  dae: ['model/vnd.collada+xml', 'application/xml', 'text/xml', GENERIC_BINARY_MIME],
+  x3d: ['model/x3d+xml', 'application/xml', 'text/xml', GENERIC_TEXT_MIME, GENERIC_BINARY_MIME],
+  '3ds': ['image/x-3ds', 'application/x-3ds', GENERIC_TEXT_MIME, GENERIC_BINARY_MIME],
+  dae: [
+    'model/vnd.collada+xml',
+    'application/xml',
+    'text/xml',
+    GENERIC_TEXT_MIME,
+    GENERIC_BINARY_MIME,
+  ],
   fbx: ['application/x-fbx', 'model/fbx', GENERIC_TEXT_MIME, GENERIC_BINARY_MIME],
   json: ['application/json', 'text/json', GENERIC_TEXT_MIME, GENERIC_BINARY_MIME],
-  assbin: [GENERIC_BINARY_MIME],
-  g: ['application/x-brlcad', GENERIC_BINARY_MIME],
+  assbin: [GENERIC_BINARY_MIME, GENERIC_TEXT_MIME],
+  g: ['application/x-brlcad', GENERIC_TEXT_MIME, GENERIC_BINARY_MIME],
 };
 
 export const ValidImageMimeTypes: Record<string, readonly string[]> = {
@@ -269,7 +276,8 @@ export function validateUploadedFile(
         reason: `Unsupported MIME type '${file.mimetype || 'unknown'}' for .${ext} model file`,
       };
     }
-    if (verifyContent && !hasValidContentSignature(ext, readHeaderBytes(file))) {
+    const maxHeaderBytes = ext === 'dae' || ext === 'x3d' ? 65536 : 512;
+    if (verifyContent && !hasValidContentSignature(ext, readHeaderBytes(file, maxHeaderBytes))) {
       return {
         valid: false,
         extension: ext,
@@ -287,7 +295,8 @@ export function validateUploadedFile(
         reason: `Unsupported MIME type '${file.mimetype || 'unknown'}' for .${ext} image file`,
       };
     }
-    if (verifyContent && !hasValidContentSignature(ext, readHeaderBytes(file))) {
+    const maxHeaderBytes = ext === 'dae' || ext === 'x3d' ? 65536 : 512;
+    if (verifyContent && !hasValidContentSignature(ext, readHeaderBytes(file, maxHeaderBytes))) {
       return {
         valid: false,
         extension: ext,

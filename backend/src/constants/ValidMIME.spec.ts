@@ -295,31 +295,83 @@ describe('ValidMIME validation', () => {
       expect(hasValidContentSignature('dae', REPRESENTATIVE_SAMPLES.dae)).toBe(true);
       expect(hasValidContentSignature('json', REPRESENTATIVE_SAMPLES.json)).toBe(true);
       expect(extractFileExtension('README')).toBe('');
+
+      const longComment = 'a'.repeat(700);
+      const longPrologDae = path.join(tmpDir, 'long-prolog.dae');
+      fs.writeFileSync(
+        longPrologDae,
+        `<?xml version="1.0" encoding="utf-8"?>\n<!-- ${longComment} -->\n<COLLADA version="1.4.1"/>\n`
+      );
+      expect(
+        validateUploadedFile(
+          {
+            originalname: 'long-prolog.dae',
+            mimetype: 'model/vnd.collada+xml',
+            path: longPrologDae,
+          },
+          { verifyContent: true }
+        ).valid
+      ).toBe(true);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 
-  it('wiring in upload and converter multer fileFilter accepts missing MIME and rejects disallowed MIME', () => {
+  it('wiring in upload and converter multer fileFilter accepts missing and Busboy text/plain MIMEs while verifyContent blocks spoofed payloads', () => {
     const mockReq = {} as unknown as Request;
 
     for (const fmt of InputFormats) {
-      const cb = jest.fn();
-      uploadMulterConfig.fileFilter(
-        mockReq,
-        { originalname: `asset.${fmt}`, mimetype: '' } as Express.Multer.File,
-        cb
-      );
-      expect(cb).toHaveBeenCalledWith(null, true);
+      for (const fallbackMime of ['', 'text/plain']) {
+        const cb = jest.fn();
+        uploadMulterConfig.fileFilter(
+          mockReq,
+          { originalname: `asset.${fmt}`, mimetype: fallbackMime } as Express.Multer.File,
+          cb
+        );
+        expect(cb).toHaveBeenCalledWith(null, true);
 
-      const converterCb = jest.fn();
-      converterMulterConfig.fileFilter(
-        mockReq,
-        { originalname: `asset.${fmt}`, mimetype: '' } as Express.Multer.File,
-        converterCb
-      );
-      expect(converterCb).toHaveBeenCalledWith(null, true);
+        const converterCb = jest.fn();
+        converterMulterConfig.fileFilter(
+          mockReq,
+          { originalname: `asset.${fmt}`, mimetype: fallbackMime } as Express.Multer.File,
+          converterCb
+        );
+        expect(converterCb).toHaveBeenCalledWith(null, true);
+      }
     }
+
+    expect(
+      validateUploadedFile(
+        {
+          originalname: 'part.3mf',
+          mimetype: 'text/plain',
+          buffer: REPRESENTATIVE_SAMPLES['3mf'],
+        },
+        { verifyContent: true }
+      ).valid
+    ).toBe(true);
+
+    expect(
+      validateUploadedFile(
+        {
+          originalname: 'model.dae',
+          mimetype: 'text/plain',
+          buffer: REPRESENTATIVE_SAMPLES.dae,
+        },
+        { verifyContent: true }
+      ).valid
+    ).toBe(true);
+
+    expect(
+      validateUploadedFile(
+        {
+          originalname: 'spoof.3mf',
+          mimetype: 'text/plain',
+          buffer: Buffer.from('<html><script>alert(1)</script></html>'),
+        },
+        { verifyContent: true }
+      ).valid
+    ).toBe(false);
 
     const rejectedModelCb = jest.fn();
     converterMulterConfig.fileFilter(
@@ -336,5 +388,13 @@ describe('ValidMIME validation', () => {
       rejectedThumbCb
     );
     expect(rejectedThumbCb).toHaveBeenCalledWith(null, false);
+
+    const rejectedTextThumbCb = jest.fn();
+    uploadMulterConfig.fileFilter(
+      mockReq,
+      { originalname: 'thumb.png', mimetype: 'text/plain' } as Express.Multer.File,
+      rejectedTextThumbCb
+    );
+    expect(rejectedTextThumbCb).toHaveBeenCalledWith(null, false);
   });
 });
