@@ -26,6 +26,7 @@ export const ValidModelMimeTypes: Record<string, readonly string[]> = {
   '3mf': [
     'model/3mf',
     'application/vnd.ms-package.3dmanufacturing-3dmodel+xml',
+    'application/vnd.ms-3mfdocument',
     'application/zip',
     'application/x-zip-compressed',
     GENERIC_BINARY_MIME,
@@ -137,6 +138,28 @@ function stripUtf8Bom(text: string): string {
   return text.startsWith('\uFEFF') ? text.slice(1) : text;
 }
 
+function stripXmlProlog(text: string): string {
+  let rest = text.trimStart();
+  while (true) {
+    if (rest.startsWith('<!--')) {
+      const end = rest.indexOf('-->');
+      if (end === -1) break;
+      rest = rest.slice(end + 3).trimStart();
+    } else if (rest.startsWith('<?')) {
+      const end = rest.indexOf('?>');
+      if (end === -1) break;
+      rest = rest.slice(end + 2).trimStart();
+    } else if (rest.startsWith('<!doctype')) {
+      const end = rest.indexOf('>');
+      if (end === -1) break;
+      rest = rest.slice(end + 1).trimStart();
+    } else {
+      break;
+    }
+  }
+  return rest;
+}
+
 function isDisallowedModelPayload(header: Buffer, allowZipContainer: boolean): boolean {
   if (matchesHeaderBytes(header, [0x7f, 0x45, 0x4c, 0x46])) {
     return true;
@@ -185,11 +208,10 @@ export function hasValidContentSignature(ext: string, header: Buffer | null): bo
     case '3mf':
       return matchesHeaderBytes(header, [0x50, 0x4b, 0x03, 0x04]);
     case 'dae':
-      return lowerText.startsWith('<?xml') || lowerText.startsWith('<collada');
+      return stripXmlProlog(lowerText).startsWith('<collada');
     case 'x3d':
       return (
-        lowerText.startsWith('<?xml') ||
-        lowerText.startsWith('<x3d') ||
+        stripXmlProlog(lowerText).startsWith('<x3d') ||
         lowerText.startsWith('#vrml') ||
         lowerText.startsWith('#x3d')
       );

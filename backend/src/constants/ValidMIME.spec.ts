@@ -118,6 +118,55 @@ describe('ValidMIME validation', () => {
     ).toBe(true);
   });
 
+  it('accepts platform 3MF MIME alias and legal XML prologs before DAE/X3D root tags', () => {
+    expect(isValidModelMimeType('3mf', 'application/vnd.ms-3mfdocument')).toBe(true);
+    expect(
+      validateUploadedFile(
+        {
+          originalname: 'bracket.3mf',
+          mimetype: 'application/vnd.ms-3mfdocument',
+          buffer: REPRESENTATIVE_SAMPLES['3mf'],
+        },
+        { verifyContent: true }
+      ).valid
+    ).toBe(true);
+
+    expect(
+      validateUploadedFile(
+        {
+          originalname: 'model.dae',
+          mimetype: 'model/vnd.collada+xml',
+          buffer: Buffer.from('<!-- exported model -->\n<COLLADA version="1.4.1"/>'),
+        },
+        { verifyContent: true }
+      ).valid
+    ).toBe(true);
+
+    expect(
+      validateUploadedFile(
+        {
+          originalname: 'scene.x3d',
+          mimetype: 'model/x3d+xml',
+          buffer: Buffer.from(
+            '<?xml version="1.0" encoding="UTF-8"?>\n<!-- exported model -->\n<!DOCTYPE X3D>\n<X3D profile="Interchange"/>'
+          ),
+        },
+        { verifyContent: true }
+      ).valid
+    ).toBe(true);
+
+    expect(
+      validateUploadedFile(
+        {
+          originalname: 'spoof.dae',
+          mimetype: 'application/xml',
+          buffer: Buffer.from('<?xml version="1.0"?>\n<!-- comment -->\n<svg/>'),
+        },
+        { verifyContent: true }
+      ).valid
+    ).toBe(false);
+  });
+
   it('accepts canonical and common browser fallback MIMEs for 3D formats', () => {
     expect(isValidModelMimeType('obj', 'model/obj')).toBe(true);
     expect(isValidModelMimeType('obj', 'text/plain')).toBe(true);
