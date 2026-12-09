@@ -141,7 +141,9 @@ their original file URL. Their rows remain available for a separate migration de
 - `GET /` — API identifier.
 - `POST /upload/model` — multipart `file`, `thumbnailImage`, `title`, `description`,
   `category`, `license`, `expiresIn`. The server reads the IP from the request.
-  `expiresIn` accepts a positive integer duration in hours.
+  `expiresIn` optionally accepts a positive integer duration in hours (up to 2147483647).
+  When omitted, the backend uses the policy in src/config/expiry-policy.ts:
+  1 hour for an unknown license and 24 hours for other supported licenses.
 - `POST /converter/upload` — multipart `file` and `outputFormat`; accepts a single
   format or a JSON array. Returns a file or ZIP. The request workspace remains
   until the download finishes, including interrupted downloads.

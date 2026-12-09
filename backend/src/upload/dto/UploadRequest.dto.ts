@@ -1,5 +1,15 @@
 import { Transform, Type } from 'class-transformer';
-import { IsIn, IsInt, IsNotEmpty, IsString, MaxLength, Min } from 'class-validator';
+import {
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsString,
+  MaxLength,
+  Min,
+  Max,
+  ValidateIf,
+} from 'class-validator';
+import { MAX_EXPIRY_HOURS } from '../../config/expiry-policy';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
@@ -23,7 +33,9 @@ export class UploadRequestDto {
   license: string;
 
   @Type(() => Number)
+  @ValidateIf((_object, value: unknown) => value !== undefined)
   @IsInt()
   @Min(1)
-  expiresIn: number;
+  @Max(MAX_EXPIRY_HOURS)
+  expiresIn?: number;
 }
