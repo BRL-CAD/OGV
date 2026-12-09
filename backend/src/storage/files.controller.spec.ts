@@ -1,0 +1,117 @@
+import { Server } from 'http';
+import { INestApplication } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Test } from '@nestjs/testing';
+import { randomUUID } from 'crypto';
+import { promises as fs } from 'fs';
+import * as path from 'path';
+import * as os from 'os';
+import * as request from 'supertest';
+import { FilesController } from './files.controller';
+import { LocalDiskStorage } from './local-disk.storage';
+import { STORAGE_PROVIDER } from './storage-provider';
+import { PrismaService } from '../prisma/prisma.service';
+
+describe('FilesController HTTP', () => {
+  let app: INestApplication<Server>;
+  let root: string;
+  let id: string;
+  let row: {
+    id: string;
+    status: string;
+    expiresIn: number;
+    createdAt: Date;
+    originalFileFormat: string;
+    originalFileName: string;
+    originalFileUrl: string;
+    convertedFileUrl: string;
+    thumbnailUrl: string;
+  };
+  const getRow = jest.fn();
+
+  beforeEach(async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'ogv-files-'));
+    id = randomUUID();
+    row = {
+      id,
+      status: 'active',
+      expiresIn: 1,
+      createdAt: new Date(),
+      originalFileFormat: 'obj',
+      originalFileName: 'my model.obj',
+      originalFileUrl: `/files/${id}/original`,
+      convertedFileUrl: `/files/${id}/converted`,
+      thumbnailUrl: `/files/${id}/thumbnail`,
+    };
+    getRow.mockResolvedValue(row);
+    const config = new ConfigService({ STORAGE_ROOT: root });
+    const storage = new LocalDiskStorage(config);
+    await storage.onModuleInit();
+    await fs.mkdir(path.join(root, 'models', id));
+    for (const file of ['original.obj', 'converted.obj', 'thumbnail.webp']) {
+      await fs.writeFile(path.join(root, 'models', id, file), 'geometry');
+    }
+    const module = await Test.createTestingModule({
+      controllers: [FilesController],
+      providers: [
+        { provide: ConfigService, useValue: config },
+        { provide: STORAGE_PROVIDER, useValue: storage },
+        { provide: PrismaService, useValue: { getUploadById: getRow } },
+      ],
+    }).compile();
+    app = module.createNestApplication();
+    await app.init();
+  });
+  afterEach(async () => {
+    await app?.close();
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it('serves originals as attachments with no-store and nosniff', async () => {
+    const response = await request(app.getHttpServer()).get(`/files/${id}/original`).expect(200);
+    expect(response.headers['content-disposition']).toContain(
+      'attachment; filename="my model.obj"'
+    );
+    expect(response.headers['content-type']).toContain('model/obj');
+    expect(response.headers['cache-control']).toBe('private, no-store');
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
+  });
+  it('supports Range and HEAD requests', async () => {
+    const response = await request(app.getHttpServer())
+      .get(`/files/${id}/converted`)
+      .set('Range', 'bytes=0-3')
+      .expect(206);
+    expect(response.headers['content-range']).toBe('bytes 0-3/8');
+    expect(response.headers['content-length']).toBe('4');
+    await request(app.getHttpServer())
+      .head(`/files/${id}/thumbnail`)
+      .expect('Content-Type', /image\/webp/)
+      .expect(200);
+  });
+  it('blocks expired timestamps before the hourly job changes status and retains files', async () => {
+    row.createdAt = new Date(Date.now() - 3_600_000);
+    await request(app.getHttpServer()).get(`/files/${id}/original`).expect(404);
+    expect(await fs.readFile(path.join(root, 'models', id, 'original.obj'), 'utf8')).toBe(
+      'geometry'
+    );
+  });
+  it('blocks inactive, missing and missing-file records', async () => {
+    row.status = 'expired';
+    await request(app.getHttpServer()).get(`/files/${id}/converted`).expect(404);
+    row.status = 'active';
+    await fs.unlink(path.join(root, 'models', id, 'converted.obj'));
+    await request(app.getHttpServer()).get(`/files/${id}/converted`).expect(404);
+    getRow.mockResolvedValue(null);
+    await request(app.getHttpServer()).get(`/files/${id}/original`).expect(404);
+  });
+  it('serves an active model independently of stored URL formatting', async () => {
+    row.originalFileUrl = '/assets/original';
+    row.convertedFileUrl = 'https://assets.example/converted.obj';
+    row.thumbnailUrl = '/assets/thumbnail';
+    await request(app.getHttpServer()).get(`/files/${id}/converted`).expect(200);
+  });
+  it('rejects invalid IDs and file kinds', async () => {
+    await request(app.getHttpServer()).get('/files/invalid/converted').expect(400);
+    await request(app.getHttpServer()).get(`/files/${id}/other`).expect(400);
+  });
+});

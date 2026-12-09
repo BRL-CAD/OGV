@@ -3,7 +3,7 @@ WORKDIR /app
 
 COPY package.json yarn.lock ./
 
-RUN yarn install
+RUN yarn install --frozen-lockfile
 
 COPY . .
 
@@ -19,14 +19,9 @@ RUN mkdir -p /cli && \
 ENV PATH="/cli/BRL-CAD_7.40.2_Linux_x86_64/bin:$PATH"
 RUN echo 'export PATH="/cli/BRL-CAD_7.40.2_Linux_x86_64/bin:$PATH"'
 
-RUN mkdir -p ./uploads/upload-api/raw \
-    ./uploads/upload-api/converted-to-obj \
-    ./uploads/upload-api/thumbnails \
-    ./uploads/conversion-api/inputs \
-    ./uploads/conversion-api/outputs \
-    ./uploads/temp
-
-RUN chmod -R 755 ./uploads
+ENV STORAGE_ROOT="/data/storage"
+RUN mkdir -p /data/storage/tmp /data/storage/models && chmod -R 700 /data/storage
+VOLUME ["/data/storage"]
 
 RUN npx prisma generate
 

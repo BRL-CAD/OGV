@@ -7,7 +7,7 @@ This is the backend service for the Online Geometry Viewer (OGV) project. It han
   - [Environment variables](#environment-variables)
   - [Database (Prisma + Postgres)](#database-prisma--postgres)
   - [Run the backend](#run-the-backend)
-- [API Endpoints](#api-endpoints)
+- [API](#api)
 - [Development Rules & Guidelines](#development-rules--guidelines)
 - [Project setup (existing)](#project-setup)
 - [Compile and run the project](#compile-and-run-the-project)
@@ -26,27 +26,10 @@ cd backend
 cp .env.sample .env
 ```
 
-At minimum, set:
-
-- `DATABASE_URL`
-- `CLOUDINARY_CLOUD_NAME`
-- `CLOUDINARY_API_KEY`
-- `CLOUDINARY_API_SECRET`
-
-Sample `.env` keys (from `.env.sample`):
-- `DATABASE_URL` - Postgres connection string
-- `CLOUDINARY_CLOUD_NAME` - Cloudinary account name
-- `CLOUDINARY_API_KEY` - Cloudinary API key
-- `CLOUDINARY_API_SECRET` - Cloudinary API secret
-- `UPLOAD_BASE_PATH` - Base storage directory for uploads
-- `UPLOAD_API_PATH` - Public API path for uploaded files
-- `RAW_FILES_PATH` - Local path for raw uploaded files
-- `CONVERTED_TO_OBJ_PATH` - Local path for converted OBJ files
-- `THUMBNAIL_PATH` - Local path for generated thumbnails
-- `CONVERSION_API_PATH` - Public API path for converted files
-- `CONVERTER_INPUT_PATH` - Local path used as converter input
-- `CONVERTER_OUTPUT_PATH` - Local path used as converter output
-- `TEMP_FILES_PATH` - Local path for temporary files
+Required settings are `DATABASE_URL`, `PUBLIC_BASE_URL`, and `FRONTEND_ORIGIN`.
+The two public URLs must be HTTP(S) origins without paths. `STORAGE_ROOT` defaults
+to `./storage`; `PORT` defaults to 3000. Startup validates configuration through
+@nestjs/config. The old per-directory settings are replaced by STORAGE_ROOT.
 
 ### Database (Prisma + Postgres)
 
@@ -54,7 +37,7 @@ With Postgres running and `DATABASE_URL` configured:
 
 ```bash
 cd backend
-npx prisma migrate dev
+npx prisma migrate deploy
 npx prisma generate
 ```
 
@@ -68,22 +51,112 @@ yarn start:dev
 > 📖 **For complete setup instructions, environment configuration, and database setup, see the [main README](../README.md)**
 
 ### Key Features:
-- **File Upload & Storage**: Handles 3D model file uploads with Cloudinary integration
+- **File Upload & Storage**: Stores models and WebP thumbnails in isolated directories on local disk
 - **Geometry Conversion**: Converts CAD files to web-compatible formats using BRL-CAD
 - **Database Management**: PostgreSQL database with Prisma ORM
 - **API Endpoints**: RESTful API for model management and conversion
-- **File Expiration**: Automatic cleanup of expired files
+- **File Expiration**: Blocks expired downloads while retaining model files
 
-## API Endpoints
+## Storage and lifecycle
 
-### Model Management
-- `GET /model/` - Get all uploaded models
-- `GET /model/:id` - Get specific model by ID
+```text
+storage/
+  tmp/<request-uuid>/       private inputs and processing outputs
+  models/<upload-uuid>/
+    original.<ext>
+    converted.obj
+    thumbnail.webp
+```
 
-### File Upload & Conversion
-- `POST /upload/model/` - Upload 3D model files
-- `POST /converter/upload` - Convert uploaded files
+Both directories must be on the same filesystem. A complete upload directory is
+published with one rename before inserting its database row. Database failure
+removes that upload's directory; request completion or failure removes its temp
+workspace. No cleanup routine deletes other uploads. Thumbnails are decoded and
+re-encoded to WebP, at most 1024 by 1024 pixels. Model format validation uses the
+extension allowlist, without MIME validation. Each uploaded file is limited to
+20 MiB; upload and conversion endpoints allow 100 requests per 10 minutes per IP.
 
+URL columns contain `/files/<id>/<kind>` routes. API responses prepend
+PUBLIC_BASE_URL. File paths are built by the server, never from database URLs
+or original user filenames. Range and HEAD requests are supported. File
+responses use `nosniff` and `private, no-store`; originals are attachments.
+
+File serving and model lookup reject inactive models and elapsed expiry timestamps
+immediately. The hourly expiration job only changes status to `expired` and retains
+all files and rows. An hourly sweeper removes abandoned temp directories older than
+one hour. Expired model storage grows until an explicit retention policy is added.
+Back up PostgreSQL and the models directory together.
+
+## API
+
+- `GET /` — API identifier.
+- `POST /upload/model` — multipart `file`, `thumbnailImage`, `title`, `description`,
+  `category`, `license`, `expiresIn`. The server reads the IP from the request.
+  `expiresIn` accepts a positive integer duration in hours.
+- `POST /converter/upload` — multipart `file` and `outputFormat`; accepts a single
+  format or a JSON array. Returns a file or ZIP. The request workspace remains
+  until the download finishes, including interrupted downloads.
+- `GET /model` — active local models, newest first, with absolute asset URLs.
+- `GET /model/:id` — active local model or 404.
+- `GET /files/:uploadId/:kind` — `original`, `converted`, or `thumbnail`; access
+  requires an active, unexpired local model.
+
+The manual expiration endpoints have been removed. Invalid UUIDs and file kinds
+return 400; unavailable assets return 404. Body validation rejects unknown fields.
+
+## Database baseline
+
+The baseline migration creates the existing UploadModel schema without changing
+its columns. For a new database, run `yarn prisma migrate deploy`. For a database
+which already has this table and matches schema.prisma, first back it up, then mark
+the baseline as applied instead of running CREATE TABLE again:
+
+```sh
+yarn prisma migrate resolve --applied 20261205000000_baseline
+yarn prisma migrate deploy
+```
+
+## Deployment
+
+See ../compose.yaml for a PostgreSQL service and a backend with a named storage
+volume mounted at /data/storage. Supply a database password and the public backend
+and frontend origins in the shell or Compose env file. Do not mount the storage
+root as a public static directory: every download must pass through FilesController.
+
+```sh
+POSTGRES_PASSWORD=change-me PUBLIC_BASE_URL=http://localhost:3000 FRONTEND_ORIGIN=http://localhost:3001 docker compose -f ../compose.yaml up --build -d
+```
+
+The existing Docker base image and BRL-CAD release are preserved. The image builds
+for Linux x86_64, matching the bundled BRL-CAD binary. Files persist in the named
+volume when containers are recreated; removing that volume deletes stored data.
+
+## Verification
+
+```sh
+yarn build
+yarn test --runInBand
+yarn test:e2e --runInBand
+```
+
+HTTP tests open temporary localhost ports and use temporary storage roots, real
+Sharp image processing, and the installed gcv binary. Fault-injection tests use a
+mocked database. To run the PostgreSQL suite with Docker Compose:
+
+```sh
+# From the repository root:
+docker compose -p ogv-storage-tests -f compose.test.yaml up -d --wait
+cd backend
+TEST_DATABASE_URL=postgresql://ogv_test:ogv_test@localhost:55434/ogv_test yarn test:e2e --runInBand
+# When finished, from the repository root:
+docker compose -p ogv-storage-tests -f compose.test.yaml down
+```
+
+The PostgreSQL suite skips unless TEST_DATABASE_URL is explicitly set. It creates
+and drops only a randomly named test schema, applies the migration twice to verify
+idempotency, and tests real row creation and expiration. It never uses the configured
+application database implicitly. The Compose test service uses temporary storage;
+its database disappears when the test container is removed.
 
 
 ## Development Rules & Guidelines
@@ -115,8 +188,8 @@ yarn start:dev
 
 ### File Handling:
 - **Upload Validation**: Validate file types and sizes
-- **Storage**: Use Cloudinary for file storage
-- **Cleanup**: Implement proper file cleanup for expired files
+- **Storage**: Use StorageProvider for file storage under STORAGE_ROOT
+- **Cleanup**: Clean request workspaces and retain expired model files
 - **Security**: Validate and sanitize uploaded files
 
 ### NestJS Development Guidelines:

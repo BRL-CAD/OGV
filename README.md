@@ -35,7 +35,6 @@ Online Geometry Viewer is an online web application where users can upload, view
     - [Frontend Scripts](#frontend-scripts)
   - [🐳 Docker Configuration](#-docker-configuration)
     - [Docker Compose Setup](#docker-compose-setup)
-      - [Create docker-compose.yml](#create-docker-composeyml)
     - [Docker Commands](#docker-commands)
   - [📁 Project Structure](#-project-structure)
   - [🤝 Contributing](#-contributing)
@@ -137,7 +136,7 @@ EOF
 docker-compose up -d OGV_DB
 
 # Run database migrations
-npx prisma migrate dev
+npx prisma migrate deploy
 
 # Generate Prisma client
 npx prisma generate
@@ -174,20 +173,17 @@ nano .env  # or use your preferred editor
 DATABASE_URL="postgresql://your_db_user:your_secure_password@localhost:5434/your_db_name"
 ```
 
-2. **Cloudinary Configuration** - Get these from your [Cloudinary Dashboard](https://cloudinary.com/console):
+2. **Storage and public origins**:
 
 ```env
-CLOUDINARY_CLOUD_NAME="your_cloudinary_cloud_name"
-CLOUDINARY_API_KEY="your_cloudinary_api_key"
-CLOUDINARY_API_SECRET="your_cloudinary_api_secret"
+STORAGE_ROOT="./storage"
+PUBLIC_BASE_URL="http://localhost:3000"
+FRONTEND_ORIGIN="http://localhost:3001"
 ```
 
-**How to get Cloudinary credentials:**
-
-1. Sign up at [cloudinary.com](https://cloudinary.com)
-2. Go to your [Dashboard](https://cloudinary.com/console)
-3. Copy the Cloud Name, API Key, and API Secret
-4. Paste them in your `.env` file
+PUBLIC_BASE_URL and FRONTEND_ORIGIN are required origins without paths. The backend
+validates these settings at startup. STORAGE_ROOT replaces the old per-directory
+path settings. No third-party storage account is required.
 
 #### Frontend Environment Variables
 
@@ -227,7 +223,10 @@ cd frontend
 yarn dev --port 3001
 ```
 
-The frontend will be available at `http://localhost:3001`
+The frontend will be available at `http://localhost:3001`.
+The three frontend endpoint variables must point to the same backend. Model detail
+lookup uses NEXT_PUBLIC_GET_ALL_MODELS_URL; image configuration derives the backend
+origin from NEXT_PUBLIC_BACKEND_URL
 
 ### Production Mode
 
@@ -241,6 +240,10 @@ docker-compose up --build
 <a id="-database"></a>
 
 ## 🗄️ Database
+
+For an existing database, mark the baseline migration applied before running
+migrate deploy; see the backend README.
+
 
 - **Database**: PostgreSQL
 - **ORM**: Prisma
@@ -271,7 +274,7 @@ The application uses `UploadModel` table that stores:
 - **Framework**: NestJS
 - **Database**: Prisma + PostgreSQL
 - **File Processing**: BRL-CAD (via Docker)
-- **Storage**: Cloudinary integration
+- **Storage**: Local disk through StorageProvider; Sharp re-encodes thumbnails
 - **Validation**: Class-validator, Class-transformer
 
 ### Frontend Dependencies
@@ -308,53 +311,33 @@ yarn lint         # Run linter
 
 ## 🐳 Docker Configuration
 
-The project includes Docker configuration for:
-
-- **PostgreSQL Database**: Runs on port 5434
-- **Backend Application**: Includes BRL-CAD installation
-- **File Storage**: Organized upload directories
-
 ### Docker Compose Setup
 
-⚠️ **Note**: The `docker-compose.yml` file is in `.gitignore` for security reasons (contains database credentials). You need to create it manually.
-
-#### Create docker-compose.yml
+The tracked root `compose.yaml` runs PostgreSQL and the backend with separate
+named volumes. Supply the following settings and run from the repository root:
 
 ```bash
-cd backend
-# ⚠️ IMPORTANT: Change the database credentials for security!
-cat > docker-compose.yml << 'EOF'
-services:
-  OGV_DB:
-    image: postgres:16
-    ports:
-      - 5434:5432
-    environment:
-      POSTGRES_USER: your_db_user        # Change this!
-      POSTGRES_PASSWORD: your_secure_password  # Change this!
-      POSTGRES_DB: your_db_name          # Change this!
-    networks:
-      - brlcad
-networks:
-  brlcad:
-EOF
+POSTGRES_PASSWORD=change-me PUBLIC_BASE_URL=http://localhost:3000 FRONTEND_ORIGIN=http://localhost:3001 docker compose up --build -d
 ```
 
 ### Docker Commands
 
 ```bash
-# Start only the database
-docker-compose up -d OGV_DB
-
-# Start the entire application
-docker-compose up --build
-
-# Stop all services
-docker-compose down
-
-# View logs
-docker-compose logs OGV_DB
+docker compose logs backend
+docker compose down
 ```
+
+The backend mounts storage at `/data/storage`, keeping `tmp/` and `models/` on the
+same filesystem for atomic directory publication. Model files survive container
+recreation. Keep this directory private: file access must pass through `/files`.
+The Docker build excludes local environment files and installs with a frozen
+lockfile. The bundled BRL-CAD binary requires Linux x86_64.
+
+Expired models retain their rows and files but cannot be downloaded. An hourly
+job updates status; another removes abandoned temporary workspaces. Model format
+validation uses extensions rather than MIME types. See
+[backend/README.md](backend/README.md) for API details, the existing-database
+baseline procedure and Docker Compose integration tests.
 
 <a id="-project-structure"></a>
 
@@ -366,11 +349,12 @@ OGV/
 │   ├── src/
 │   │   ├── controllers/     # API controllers
 │   │   ├── services/        # Business logic
+│   │   ├── storage/        # Local storage, protected file serving and temp cleanup
 │   │   ├── upload/         # File upload handling
 │   │   ├── converter/      # File conversion logic
 │   │   └── prisma/         # Database configuration
 │   ├── prisma/             # Database schema and migrations
-│   ├── uploads/            # File storage directories
+│   ├── storage/            # Private temp and per-upload model directories
 │   └── docker-compose.yml  # Database configuration
 ├── frontend/               # Viewer Module
 │   ├── src/
