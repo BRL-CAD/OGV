@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
@@ -13,6 +13,7 @@ import { modelResponse } from '../model/model-response';
 
 @Injectable()
 export class UploadService {
+  private readonly logger = new Logger(UploadService.name);
   constructor(
     private readonly converter: ConverterService,
     private readonly prisma: PrismaService,
@@ -33,8 +34,20 @@ export class UploadService {
     if (!InputFormats.includes(extension)) throw new BadRequestException('Invalid model format');
     const ready = path.join(workspace, 'ready');
     await fs.mkdir(ready, { mode: 0o700 });
-    let published = false;
+    let registered = false;
     try {
+      await this.prisma.createUpload({
+        id,
+        ...body,
+        thumbnailUrl: `/files/${id}/thumbnail`,
+        originalFileName: file.originalname,
+        originalFileUrl: `/files/${id}/original`,
+        originalFileFormat: extension,
+        originalFileSize: file.size,
+        convertedFileUrl: `/files/${id}/converted`,
+        userIP,
+      });
+      registered = true;
       try {
         await sharp(thumbnail.path, {
           limitInputPixels: 40_000_000,
@@ -56,25 +69,22 @@ export class UploadService {
       }
       await fs.rename(file.path, path.join(ready, `original.${extension}`));
       await this.storage.save(key, ready);
-      published = true;
-      const row = await this.prisma.createUpload({
-        id,
-        ...body,
-        thumbnailUrl: `/files/${id}/thumbnail`,
-        originalFileName: file.originalname,
-        originalFileUrl: `/files/${id}/original`,
-        originalFileFormat: extension,
-        originalFileSize: file.size,
-        convertedFileUrl: `/files/${id}/converted`,
-        userIP,
-      });
+      const row = await this.prisma.activateUpload(id);
       return {
         success: true,
         uploadId: id,
         data: modelResponse(row, this.config.getOrThrow<string>('PUBLIC_BASE_URL')),
       };
     } catch (error) {
-      if (published) await this.storage.delete(key);
+      if (registered) {
+        try {
+          // Claim failure before deleting. An activation whose acknowledgement was lost
+          // may have committed, in which case its active files must remain available.
+          if (await this.prisma.expireProcessingUpload(id)) await this.storage.delete(key);
+        } catch (cleanupError) {
+          this.logger.error('Upload cleanup failed; weekly cleanup will retry', cleanupError);
+        }
+      }
       throw error;
     }
   }

@@ -1,4 +1,4 @@
-import { Injectable, OnModuleDestroy } from '@nestjs/common';
+import { ConflictException, Injectable, OnModuleDestroy } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { UploadModel } from '@prisma/client';
 
@@ -83,7 +83,41 @@ export class PrismaService extends PrismaClient implements OnModuleDestroy {
     userIP: string;
   }): Promise<UploadModel> {
     return this.uploadModel.create({
-      data,
+      data: { ...data, status: 'processing' },
+    });
+  }
+
+  async activateUpload(id: string): Promise<UploadModel> {
+    const result = await this.uploadModel.updateMany({
+      where: { id, status: 'processing' },
+      data: { status: 'active', createdAt: new Date() },
+    });
+    if (result.count !== 1) throw new ConflictException('Upload is no longer processing');
+    return this.uploadModel.findUniqueOrThrow({ where: { id } });
+  }
+
+  async expireProcessingUpload(id: string): Promise<boolean> {
+    const result = await this.uploadModel.updateMany({
+      where: { id, status: 'processing' },
+      data: { status: 'expired' },
+    });
+    return result.count === 1;
+  }
+
+  async expireStaleProcessingUploads(olderThan: Date) {
+    return this.uploadModel.updateMany({
+      where: { status: 'processing', createdAt: { lt: olderThan } },
+      data: { status: 'expired' },
+    });
+  }
+
+  async getExpiredUploadIds(afterId?: string): Promise<{ id: string }[]> {
+    return this.uploadModel.findMany({
+      where: { status: 'expired' },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+      take: 100,
+      ...(afterId ? { cursor: { id: afterId }, skip: 1 } : {}),
     });
   }
 
@@ -110,6 +144,7 @@ export class PrismaService extends PrismaClient implements OnModuleDestroy {
 
     const result = await this.uploadModel.updateMany({
       where: {
+        status: 'active',
         id: {
           in: expiredModelIds,
         },

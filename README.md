@@ -333,9 +333,11 @@ recreation. Keep this directory private: file access must pass through `/files`.
 The Docker build excludes local environment files and installs with a frozen
 lockfile. The bundled BRL-CAD binary requires Linux x86_64.
 
-Expired models retain their rows and files but cannot be downloaded. An hourly
-job updates status; another removes abandoned temporary workspaces. Model format
-validation uses extensions rather than MIME types. See
+Expired models cannot be downloaded. Uploads start as processing and become active
+after file publication. An hourly job marks elapsed models expired. A weekly job
+deletes expired assets, removes assets for processing uploads abandoned for more
+than one hour, and cleans abandoned temporary workspaces. Database rows are retained.
+Model format validation uses extensions rather than MIME types. See
 [backend/README.md](backend/README.md) for API details, the existing-database
 baseline procedure and Docker Compose integration tests.
 

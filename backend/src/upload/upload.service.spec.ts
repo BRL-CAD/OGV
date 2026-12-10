@@ -1,3 +1,4 @@
+import { UploadModel } from '@prisma/client';
 import { ConfigService } from '@nestjs/config';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -23,6 +24,9 @@ describe('UploadService', () => {
   let root: string;
   let storage: LocalDiskStorage;
   let create: jest.MockedFunction<PrismaService['createUpload']>;
+  let activate: jest.MockedFunction<PrismaService['activateUpload']>;
+  let expire: jest.MockedFunction<PrismaService['expireProcessingUpload']>;
+  let rows: Map<string, UploadModel>;
   let convert: jest.MockedFunction<ConverterService['convertToMultipleFormats']>;
   let service: UploadService;
   beforeEach(async () => {
@@ -33,13 +37,32 @@ describe('UploadService', () => {
     });
     storage = new LocalDiskStorage(config);
     await storage.onModuleInit();
-    create = jest.fn((data) =>
-      Promise.resolve({ ...data, status: 'active', createdAt: new Date() })
-    );
+    rows = new Map();
+    create = jest.fn((data) => {
+      const row = { ...data, status: 'processing', createdAt: new Date() };
+      rows.set(row.id, row);
+      return Promise.resolve(row);
+    });
+    activate = jest.fn((id) => {
+      const row = rows.get(id)!;
+      row.status = 'active';
+      row.createdAt = new Date();
+      return Promise.resolve(row);
+    });
+    expire = jest.fn((id) => {
+      const row = rows.get(id)!;
+      if (row.status !== 'processing') return Promise.resolve(false);
+      row.status = 'expired';
+      return Promise.resolve(true);
+    });
     convert = jest.fn();
     service = new UploadService(
       { convertToMultipleFormats: convert } as unknown as ConverterService,
-      { createUpload: create } as unknown as PrismaService,
+      {
+        createUpload: create,
+        activateUpload: activate,
+        expireProcessingUpload: expire,
+      } as unknown as PrismaService,
       storage,
       config
     );
@@ -104,7 +127,7 @@ describe('UploadService', () => {
     body.expiresIn = 0;
     expect(await validate(body)).not.toHaveLength(0);
   });
-  it('rolls back only the published upload when the database fails', async () => {
+  it('does not publish files when processing registration fails', async () => {
     const existing = await inputs();
     const first = await service.upload(
       existing.file,
@@ -133,7 +156,8 @@ describe('UploadService', () => {
       )
     ).rejects.toThrow('valid image');
     expect(await fs.readdir(path.join(root, 'models'))).toEqual([]);
-    expect(create).not.toHaveBeenCalled();
+    expect([...rows.values()].every((row) => row.status === 'expired')).toBe(true);
+    expect(activate).not.toHaveBeenCalled();
   });
   it('does not publish assets on conversion failure', async () => {
     const request = await inputs();
@@ -149,7 +173,45 @@ describe('UploadService', () => {
       )
     ).rejects.toThrow('conversion failed');
     expect(await fs.readdir(path.join(root, 'models'))).toEqual([]);
-    expect(create).not.toHaveBeenCalled();
+    expect([...rows.values()].every((row) => row.status === 'expired')).toBe(true);
+    expect(activate).not.toHaveBeenCalled();
+  });
+  it('registers processing before publishing and activates after all assets are published', async () => {
+    const input = await inputs();
+    const publish = jest.spyOn(storage, 'save');
+    const result = await service.upload(
+      input.file,
+      input.thumbnail,
+      uploadBody,
+      '127.0.0.1',
+      input.workspace.path
+    );
+    expect(result.data.status).toBe('active');
+    expect(create.mock.invocationCallOrder[0]).toBeLessThan(publish.mock.invocationCallOrder[0]);
+    expect(publish.mock.invocationCallOrder[0]).toBeLessThan(activate.mock.invocationCallOrder[0]);
+    publish.mockRestore();
+  });
+  it('removes published files and expires a processing row on activation failure', async () => {
+    const input = await inputs();
+    activate.mockRejectedValueOnce(new Error('database unavailable'));
+    await expect(
+      service.upload(input.file, input.thumbnail, uploadBody, '127.0.0.1', input.workspace.path)
+    ).rejects.toThrow('database unavailable');
+    expect(await fs.readdir(path.join(root, 'models'))).toEqual([]);
+    expect([...rows.values()][0].status).toBe('expired');
+  });
+  it('retains active files if the activation acknowledgement is lost', async () => {
+    const input = await inputs();
+    activate.mockImplementationOnce((id) => {
+      rows.get(id)!.status = 'active';
+      return Promise.reject(new Error('acknowledgement lost'));
+    });
+    await expect(
+      service.upload(input.file, input.thumbnail, uploadBody, '127.0.0.1', input.workspace.path)
+    ).rejects.toThrow('acknowledgement lost');
+    const row = [...rows.values()][0];
+    expect(row.status).toBe('active');
+    expect(await storage.exists(`models/${row.id}/converted.obj`)).toBe(true);
   });
   it('converts non-OBJ input and publishes the output', async () => {
     const request = await inputs();

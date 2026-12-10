@@ -11,7 +11,9 @@ export class ExpirationService {
   async handleExpiredModels() {
     try {
       const result = await this.prisma.updateExpiredModels();
-      this.logger.log(`Marked ${result.updatedCount} models expired; files are retained`);
+      this.logger.log(
+        `Marked ${result.updatedCount} models expired; weekly cleanup will remove their files`
+      );
     } catch (error) {
       this.logger.error('Error checking expired models', error);
     }

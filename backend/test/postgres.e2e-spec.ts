@@ -2,6 +2,7 @@ import { Server } from 'http';
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { execFileSync } from 'child_process';
+import { StorageCleanupService, PROCESSING_STALE_MS } from '../src/storage/storage-cleanup.service';
 import { randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
 import * as os from 'os';
@@ -66,7 +67,7 @@ databaseTests('PostgreSQL storage integration', () => {
     }
   });
 
-  it('stores files and rows, serves URLs, and retains files after the real expiration job', async () => {
+  it('stores rows before publication and cleans expired and abandoned processing assets weekly', async () => {
     const model = await fs.readFile(path.join(__dirname, 'fixtures/tetrahedron.obj'));
     const image = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'blue' } })
       .png()
@@ -106,6 +107,71 @@ databaseTests('PostgreSQL storage integration', () => {
       'original.obj',
       'thumbnail.webp',
     ]);
+    const crashedId = randomUUID();
+    const processingData = {
+      ...row,
+      id: crashedId,
+      thumbnailUrl: `/files/${crashedId}/thumbnail`,
+      originalFileUrl: `/files/${crashedId}/original`,
+      convertedFileUrl: `/files/${crashedId}/converted`,
+    };
+    await prisma.createUpload(processingData);
+    expect((await prisma.uploadModel.findUniqueOrThrow({ where: { id: crashedId } })).status).toBe(
+      'processing'
+    );
+    await fs.cp(path.join(root, 'models', id), path.join(root, 'models', crashedId), {
+      recursive: true,
+    });
+    await prisma.uploadModel.update({
+      where: { id: crashedId },
+      data: { createdAt: new Date(Date.now() - PROCESSING_STALE_MS * 2) },
+    });
+    await request(app.getHttpServer()).get(`/files/${crashedId}/converted`).expect(404);
+    const recentId = randomUUID();
+    await prisma.createUpload({ ...processingData, id: recentId });
+    await fs.cp(path.join(root, 'models', id), path.join(root, 'models', recentId), {
+      recursive: true,
+    });
+    await app.get(StorageCleanupService).cleanup();
+    for (const removed of [id, crashedId]) {
+      expect((await prisma.uploadModel.findUniqueOrThrow({ where: { id: removed } })).status).toBe(
+        'expired'
+      );
+      await expect(fs.access(path.join(root, 'models', removed))).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+    }
+    expect((await prisma.uploadModel.findUniqueOrThrow({ where: { id: recentId } })).status).toBe(
+      'processing'
+    );
+    await fs.access(path.join(root, 'models', recentId, 'converted.obj'));
+    const activeId = (results[1].body as { uploadId: string }).uploadId;
+    await request(app.getHttpServer()).get(`/files/${activeId}/converted`).expect(200);
+
+    const racingId = randomUUID();
+    await prisma.createUpload({ ...processingData, id: racingId });
+    await prisma.uploadModel.update({
+      where: { id: racingId },
+      data: { createdAt: new Date(Date.now() - PROCESSING_STALE_MS * 2) },
+    });
+    await fs.cp(path.join(root, 'models', activeId), path.join(root, 'models', racingId), {
+      recursive: true,
+    });
+    await Promise.allSettled([
+      prisma.activateUpload(racingId),
+      prisma.expireStaleProcessingUploads(new Date(Date.now() - PROCESSING_STALE_MS)),
+    ]);
+    const raced = await prisma.uploadModel.findUniqueOrThrow({ where: { id: racingId } });
+    expect(['active', 'expired']).toContain(raced.status);
+    await app.get(StorageCleanupService).cleanup();
+    if (raced.status === 'active')
+      await request(app.getHttpServer()).get(`/files/${racingId}/converted`).expect(200);
+    else {
+      await expect(prisma.activateUpload(racingId)).rejects.toThrow('no longer processing');
+      await expect(fs.access(path.join(root, 'models', racingId))).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+    }
     expect(await fs.readdir(path.join(root, 'tmp'))).toEqual([]);
   });
 });

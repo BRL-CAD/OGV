@@ -21,7 +21,7 @@ describe('Upload pipeline HTTP', () => {
   let model: Buffer;
   const rows = new Map<string, UploadModel>();
   const createUpload = jest.fn((data: Parameters<PrismaService['createUpload']>[0]) => {
-    const row: UploadModel = { ...data, status: 'active', createdAt: new Date() };
+    const row: UploadModel = { ...data, status: 'processing', createdAt: new Date() };
     rows.set(row.id, row);
     return Promise.resolve(row);
   });
@@ -36,6 +36,20 @@ describe('Upload pipeline HTTP', () => {
       .overrideProvider(PrismaService)
       .useValue({
         createUpload,
+        activateUpload: (id: string) => {
+          const row = rows.get(id)!;
+          if (row.status !== 'processing')
+            return Promise.reject(new Error('Upload is no longer processing'));
+          row.status = 'active';
+          row.createdAt = new Date();
+          return Promise.resolve(row);
+        },
+        expireProcessingUpload: (id: string) => {
+          const row = rows.get(id);
+          if (!row || row.status !== 'processing') return Promise.resolve(false);
+          row.status = 'expired';
+          return Promise.resolve(true);
+        },
         getAllUploads: () => Promise.resolve([...rows.values()]),
         getUploadById: (id: string) => Promise.resolve(rows.get(id)),
         updateExpiredModels: () => Promise.resolve({ updatedCount: 0 }),
@@ -126,7 +140,7 @@ describe('Upload pipeline HTTP', () => {
       .attach('thumbnailImage', Buffer.from('fake'), 'fake.png')
       .expect(400);
     await upload(Buffer.alloc(20 * 1024 * 1024 + 1)).expect(413);
-    expect(rows.size).toBe(0);
+    expect([...rows.values()].every((row) => row.status === 'expired')).toBe(true);
     expect(await fs.readdir(path.join(root, 'models'))).toEqual([]);
   });
   it('rolls back on database failure and allows the next upload', async () => {
