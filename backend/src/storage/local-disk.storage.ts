@@ -1,4 +1,4 @@
-import { Injectable, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'crypto';
 import { createReadStream, promises as fs } from 'fs';
@@ -7,6 +7,7 @@ import { StorageProvider } from './storage-provider';
 
 @Injectable()
 export class LocalDiskStorage implements StorageProvider, OnModuleInit {
+  private readonly logger = new Logger(LocalDiskStorage.name);
   private readonly root: string;
   private readonly activeWorkspaces = new Set<string>();
 
@@ -16,7 +17,7 @@ export class LocalDiskStorage implements StorageProvider, OnModuleInit {
 
   async onModuleInit() {
     await fs.mkdir(this.root, { recursive: true, mode: 0o700 });
-    for (const key of ['tmp', 'models']) {
+    for (const key of ['tmp', 'models', 'archived']) {
       await fs.mkdir(await this.pathFor(key), { recursive: true, mode: 0o700 });
     }
   }
@@ -64,6 +65,30 @@ export class LocalDiskStorage implements StorageProvider, OnModuleInit {
     }
   }
 
+  async archiveUpload(uploadId: string) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(uploadId)) {
+      throw new Error('Invalid upload ID');
+    }
+    const sourceKey = `models/${uploadId}`;
+    const destinationKey = `archived/${uploadId}`;
+    const source = await this.pathFor(sourceKey);
+    const destination = await this.pathFor(destinationKey);
+    // A missing source covers uploads already archived and failures before publication.
+    if (!(await this.exists(sourceKey))) return;
+    if (await this.exists(destinationKey)) {
+      if (!(await this.exists(sourceKey))) return;
+      throw new Error('Upload archive already exists');
+    }
+    try {
+      await fs.rename(source, destination);
+    } catch (error) {
+      // Another worker can finish the same atomic move between our checks and rename.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT' && !(await this.exists(sourceKey)))
+        return;
+      throw error;
+    }
+  }
+
   async exists(key: string): Promise<boolean> {
     const destination = await this.pathFor(key);
     try {
@@ -105,8 +130,7 @@ export class LocalDiskStorage implements StorageProvider, OnModuleInit {
           removed++;
         }
       } catch (error) {
-        // Another instance may have just completed or swept this request.
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        this.logger.warn(`Failed to clean temporary workspace ${path.join(this.root, key)}`, error);
       }
     }
     return removed;

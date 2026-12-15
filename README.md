@@ -327,16 +327,18 @@ docker compose logs backend
 docker compose down
 ```
 
-The backend mounts storage at `/data/storage`, keeping `tmp/` and `models/` on the
-same filesystem for atomic directory publication. Model files survive container
+The backend mounts storage at `/data/storage`, keeping `tmp/`, `models/`, and
+`archived/` on the same filesystem for atomic directory moves. Model files survive container
 recreation. Keep this directory private: file access must pass through `/files`.
 The Docker build excludes local environment files and installs with a frozen
 lockfile. The bundled BRL-CAD binary requires Linux x86_64.
 
 Expired models cannot be downloaded. Uploads start as processing and become active
 after file publication. An hourly job marks elapsed models expired. A weekly job
-deletes expired assets, removes assets for processing uploads abandoned for more
-than one hour, and cleans abandoned temporary workspaces. Database rows are retained.
+moves expired upload folders into `STORAGE_ROOT/archived/<uploadId>/`, including
+uploads left processing for more than one hour after a crash. It also cleans
+abandoned temporary workspaces. Archived assets remain private and stay on disk.
+Database rows are retained with status `archived` after their folders are moved.
 Model format validation uses extensions rather than MIME types. See
 [backend/README.md](backend/README.md) for API details, the existing-database
 baseline procedure and Docker Compose integration tests.

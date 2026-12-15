@@ -55,7 +55,7 @@ yarn start:dev
 - **Geometry Conversion**: Converts CAD files to web-compatible formats using BRL-CAD
 - **Database Management**: PostgreSQL database with Prisma ORM
 - **API Endpoints**: RESTful API for model management and conversion
-- **File Expiration**: Blocks expired downloads and deletes expired assets weekly
+- **File Expiration**: Blocks expired downloads and archives expired assets weekly
 
 ## Storage and lifecycle
 
@@ -66,15 +66,17 @@ storage/
     original.<ext>
     converted.obj
     thumbnail.webp
+  archived/<upload-uuid>/   expired model assets retained by the weekly job
 ```
 
-Both directories must be on the same filesystem. A complete upload directory is
+The tmp, models, and archived directories must share a filesystem. A complete upload directory is
 published with one rename after creating its database row with status `processing`.
 After publication, a conditional database update changes the status to `active`
 and sets createdAt to the activation time so processing does not shorten the
 model's lifetime. Normal failures mark processing rows expired and remove their
 files. If activation committed but its acknowledgement was lost, active files
-are preserved. Request completion or failure removes its temp workspace. No cleanup routine deletes other uploads. Thumbnails are decoded and
+are preserved. Request completion or failure removes its temp workspace.
+Thumbnails are decoded and
 re-encoded to WebP, at most 1024 by 1024 pixels. Model format validation uses the
 extension allowlist, without MIME validation. Each uploaded file is limited to
 20 MiB; upload and conversion endpoints allow 100 requests per 10 minutes per IP.
@@ -86,15 +88,19 @@ responses use `nosniff` and `private, no-store`; originals are attachments.
 
 File serving and model lookup reject inactive models and elapsed expiry timestamps
 immediately. The hourly expiration job changes status to `expired`. Every Sunday
-at 00:00 UTC, the weekly cleanup job deletes files belonging to expired rows and
-marks processing rows older than one hour expired before deleting their files.
+at 00:00 UTC, the weekly cleanup job moves folders for expired rows from models/
+to archived/ and marks processing rows older than one hour expired before archiving their files.
 Conditional status updates prevent cleanup from claiming an upload that has
 already become active, and prevent activation after cleanup has claimed it.
 The same weekly job removes abandoned temp directories older than one hour,
 while retaining workspaces used by live requests. Database rows are retained.
-File deletion failures are retried on a later weekly run. A database outage
-prevents model-file cleanup, while temporary workspace cleanup can still run.
-Back up PostgreSQL and the models directory together.
+After a successful move, the row changes from `expired` to `archived` and is excluded
+from future weekly scans. If the database update fails after a move, the next run
+recognizes the existing archive and retries the update. Rows without any published
+or archived folder remain `expired`. Archive failures are retried on a later weekly run. Archived assets remain on disk
+and cannot be downloaded through the API. Repeated runs leave existing archives intact.
+A database outage prevents model archiving, while temporary workspace cleanup can still run.
+Back up PostgreSQL together with the models and archived directories.
 
 ## API
 
@@ -198,7 +204,7 @@ its database disappears when the test container is removed.
 ### File Handling:
 - **Upload Validation**: Validate file types and sizes
 - **Storage**: Use StorageProvider for file storage under STORAGE_ROOT
-- **Cleanup**: Clean request workspaces and remove expired or abandoned processing assets weekly
+- **Cleanup**: Clean request workspaces and archive expired or abandoned processing assets weekly
 - **Security**: Validate and sanitize uploaded files
 
 ### NestJS Development Guidelines:

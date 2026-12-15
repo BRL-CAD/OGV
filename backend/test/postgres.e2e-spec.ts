@@ -67,7 +67,46 @@ databaseTests('PostgreSQL storage integration', () => {
     }
   });
 
-  it('stores rows before publication and cleans expired and abandoned processing assets weekly', async () => {
+  it('archives all 101 expired uploads in a single weekly run', async () => {
+    const ids = Array.from({ length: 101 }, () => randomUUID());
+    await prisma.uploadModel.createMany({
+      data: ids.map((id) => ({
+        id,
+        status: 'expired',
+        title: 'Batch test',
+        description: '',
+        category: 'engineering',
+        license: 'unknown',
+        expiresIn: 1,
+        originalFileName: 'part.obj',
+        originalFileFormat: 'obj',
+        originalFileSize: 1,
+        originalFileUrl: `/files/${id}/original`,
+        convertedFileUrl: `/files/${id}/converted`,
+        thumbnailUrl: `/files/${id}/thumbnail`,
+        userIP: '',
+      })),
+    });
+    for (const id of ids) {
+      const dir = path.join(root, 'models', id);
+      await fs.mkdir(dir);
+      await fs.writeFile(path.join(dir, 'original.obj'), id);
+    }
+
+    await app.get(StorageCleanupService).cleanup();
+
+    expect(await prisma.uploadModel.count({ where: { id: { in: ids }, status: 'archived' } })).toBe(
+      101
+    );
+    for (const id of ids) {
+      await expect(fs.access(path.join(root, 'models', id))).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+      expect(await fs.readFile(path.join(root, 'archived', id, 'original.obj'), 'utf8')).toBe(id);
+    }
+  });
+
+  it('stores rows before publication and archives expired and abandoned processing assets weekly', async () => {
     const model = await fs.readFile(path.join(__dirname, 'fixtures/tetrahedron.obj'));
     const image = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'blue' } })
       .png()
@@ -135,11 +174,15 @@ databaseTests('PostgreSQL storage integration', () => {
     await app.get(StorageCleanupService).cleanup();
     for (const removed of [id, crashedId]) {
       expect((await prisma.uploadModel.findUniqueOrThrow({ where: { id: removed } })).status).toBe(
-        'expired'
+        'archived'
       );
       await expect(fs.access(path.join(root, 'models', removed))).rejects.toMatchObject({
         code: 'ENOENT',
       });
+      expect(await fs.readFile(path.join(root, 'archived', removed, 'converted.obj'))).toEqual(
+        model
+      );
+      await request(app.getHttpServer()).get(`/files/${removed}/converted`).expect(404);
     }
     expect((await prisma.uploadModel.findUniqueOrThrow({ where: { id: recentId } })).status).toBe(
       'processing'
@@ -167,11 +210,19 @@ databaseTests('PostgreSQL storage integration', () => {
     if (raced.status === 'active')
       await request(app.getHttpServer()).get(`/files/${racingId}/converted`).expect(200);
     else {
+      expect((await prisma.uploadModel.findUniqueOrThrow({ where: { id: racingId } })).status).toBe(
+        'archived'
+      );
       await expect(prisma.activateUpload(racingId)).rejects.toThrow('no longer processing');
       await expect(fs.access(path.join(root, 'models', racingId))).rejects.toMatchObject({
         code: 'ENOENT',
       });
+      expect(await fs.readFile(path.join(root, 'archived', racingId, 'converted.obj'))).toEqual(
+        model
+      );
     }
+    await app.get(StorageCleanupService).cleanup();
+    expect(await fs.readFile(path.join(root, 'archived', id, 'converted.obj'))).toEqual(model);
     expect(await fs.readdir(path.join(root, 'tmp'))).toEqual([]);
   });
 });

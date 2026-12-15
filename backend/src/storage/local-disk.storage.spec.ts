@@ -64,6 +64,24 @@ describe('LocalDiskStorage', () => {
     expect(await storage.exists('models/retained')).toBe(true);
   });
 
+  it('continues sweeping old workspaces after a deletion fails', async () => {
+    const old = new Date(Date.now() - 7_200_000);
+    const tmp = path.join(root, 'tmp');
+    for (let i = 0; i < 3; i++) {
+      const dir = path.join(tmp, randomUUID());
+      await fs.mkdir(dir);
+      await fs.utimes(dir, old, old);
+    }
+    const rm = jest.spyOn(fs, 'rm').mockRejectedValueOnce(new Error('Permission denied'));
+    try {
+      expect(await storage.sweepWorkspaces(new Date(Date.now() - 3_600_000))).toBe(2);
+      const failedPath = String(rm.mock.calls[0][0]);
+      expect(await fs.readdir(tmp)).toEqual([path.basename(failedPath)]);
+    } finally {
+      rm.mockRestore();
+    }
+  });
+
   it('retains stored models when the storage provider is recreated', async () => {
     const workspace = await storage.createWorkspace();
     await fs.writeFile(path.join(workspace.path, 'original.obj'), 'retained');
@@ -81,5 +99,46 @@ describe('LocalDiskStorage', () => {
     await expect(storage.delete(workspace.key)).rejects.toThrow('Transient disk error');
     remove.mockRestore();
     expect(await storage.sweepWorkspaces(new Date(Date.now() - 3_600_000))).toBe(1);
+  });
+
+  it('archives all assets atomically and tolerates concurrent and repeated runs', async () => {
+    const id = randomUUID();
+    const workspace = await storage.createWorkspace();
+    const files = ['original.obj', 'converted.obj', 'thumbnail.webp'];
+    for (const file of files) await fs.writeFile(path.join(workspace.path, file), file);
+    await storage.save(`models/${id}`, workspace.path);
+    await Promise.all([storage.archiveUpload(id), storage.archiveUpload(id)]);
+    await storage.archiveUpload(id);
+    expect(await storage.exists(`models/${id}`)).toBe(false);
+    for (const file of files) {
+      expect(await fs.readFile(await storage.pathFor(`archived/${id}/${file}`), 'utf8')).toBe(file);
+    }
+    const restarted = new LocalDiskStorage(new ConfigService({ STORAGE_ROOT: root }));
+    await restarted.onModuleInit();
+    expect(await restarted.exists(`archived/${id}/converted.obj`)).toBe(true);
+  });
+
+  it('preserves both folders on an archive collision', async () => {
+    const id = randomUUID();
+    for (const prefix of ['models', 'archived']) {
+      await fs.mkdir(await storage.pathFor(`${prefix}/${id}`));
+      await fs.writeFile(await storage.pathFor(`${prefix}/${id}/converted.obj`), prefix);
+    }
+    await expect(storage.archiveUpload(id)).rejects.toThrow('archive already exists');
+    for (const prefix of ['models', 'archived']) {
+      expect(
+        await fs.readFile(await storage.pathFor(`${prefix}/${id}/converted.obj`), 'utf8')
+      ).toBe(prefix);
+    }
+  });
+
+  it('skips unpublished uploads and rejects unsafe IDs and symlinks', async () => {
+    await expect(storage.archiveUpload(randomUUID())).resolves.toBeUndefined();
+    await expect(storage.archiveUpload('../models')).rejects.toThrow('Invalid upload ID');
+    const id = randomUUID();
+    await fs.mkdir(await storage.pathFor(`models/${id}`));
+    await fs.symlink(os.tmpdir(), path.join(root, 'archived', id));
+    await expect(storage.archiveUpload(id)).rejects.toThrow('Symlinks');
+    expect(await storage.exists(`models/${id}`)).toBe(true);
   });
 });

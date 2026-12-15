@@ -25,20 +25,24 @@ export class StorageCleanupService {
     try {
       await this.prisma.updateExpiredModels();
       // The conditional update competes atomically with activation. Only expired
-      // rows are eligible for deletion, so cleanup cannot delete an active upload.
+      // rows are eligible for archiving, so cleanup cannot move an active upload.
       await this.prisma.expireStaleProcessingUploads(cutoff);
-      let cursor: string | undefined;
+      let lastSeenId: string | undefined;
       while (true) {
-        const uploads = await this.prisma.getExpiredUploadIds(cursor);
+        const uploads = await this.prisma.getExpiredUploadIds(lastSeenId);
         if (!uploads.length) break;
         for (const { id } of uploads) {
           try {
-            await this.storage.delete(`models/${id}`);
+            await this.storage.archiveUpload(id);
+            // A retry also completes the status update if an earlier move succeeded.
+            if (await this.storage.exists(`archived/${id}`)) {
+              await this.prisma.markUploadArchived(id);
+            }
           } catch (error) {
-            this.logger.error(`Failed to remove files for ${id}; will retry next week`, error);
+            this.logger.error(`Failed to archive files for ${id}; will retry next week`, error);
           }
         }
-        cursor = uploads[uploads.length - 1].id;
+        lastSeenId = uploads[uploads.length - 1].id;
       }
     } catch (error) {
       this.logger.error('Weekly storage cleanup failed', error);
