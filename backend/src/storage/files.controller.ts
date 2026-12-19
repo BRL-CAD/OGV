@@ -13,7 +13,7 @@ import { Response } from 'express';
 import { PrismaService } from '../prisma/prisma.service';
 import { InputFormats } from '../constants';
 import { MIME_Types } from '../constants/ValidMIME';
-import { isModelActive } from '../model/model-access';
+import { isModelActive, rejectExpiredModel } from '../model/model-access';
 import { STORAGE_PROVIDER, StorageProvider } from './storage-provider';
 
 enum FileKind {
@@ -40,6 +40,7 @@ export class FilesController {
     response.setHeader('Cache-Control', 'private, no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     const row = await this.prisma.getUploadById(id);
+    if (row) rejectExpiredModel(row);
     if (!row || !isModelActive(row)) throw new NotFoundException('File not found');
     if (!InputFormats.includes(row.originalFileFormat))
       throw new NotFoundException('File not found');

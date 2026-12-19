@@ -33,9 +33,6 @@ Online Geometry Viewer is an online web application where users can upload, view
   - [🔧 Development Scripts](#-development-scripts)
     - [Backend Scripts](#backend-scripts)
     - [Frontend Scripts](#frontend-scripts)
-  - [🐳 Docker Configuration](#-docker-configuration)
-    - [Docker Compose Setup](#docker-compose-setup)
-    - [Docker Commands](#docker-commands)
   - [📁 Project Structure](#-project-structure)
   - [🤝 Contributing](#-contributing)
   - [📄 License](#-license)
@@ -306,42 +303,6 @@ yarn build        # Build for production
 yarn start        # Start production server
 yarn lint         # Run linter
 ```
-
-<a id="-docker-configuration"></a>
-
-## 🐳 Docker Configuration
-
-### Docker Compose Setup
-
-The tracked root `compose.yaml` runs PostgreSQL and the backend with separate
-named volumes. Supply the following settings and run from the repository root:
-
-```bash
-POSTGRES_PASSWORD=change-me PUBLIC_BASE_URL=http://localhost:3000 FRONTEND_ORIGIN=http://localhost:3001 docker compose up --build -d
-```
-
-### Docker Commands
-
-```bash
-docker compose logs backend
-docker compose down
-```
-
-The backend mounts storage at `/data/storage`, keeping `tmp/`, `models/`, and
-`archived/` on the same filesystem for atomic directory moves. Model files survive container
-recreation. Keep this directory private: file access must pass through `/files`.
-The Docker build excludes local environment files and installs with a frozen
-lockfile. The bundled BRL-CAD binary requires Linux x86_64.
-
-Expired models cannot be downloaded. Uploads start as processing and become active
-after file publication. An hourly job marks elapsed models expired. A weekly job
-moves expired upload folders into `STORAGE_ROOT/archived/<uploadId>/`, including
-uploads left processing for more than one hour after a crash. It also cleans
-abandoned temporary workspaces. Archived assets remain private and stay on disk.
-Database rows are retained with status `archived` after their folders are moved.
-Model format validation uses extensions rather than MIME types. See
-[backend/README.md](backend/README.md) for API details, the existing-database
-baseline procedure and Docker Compose integration tests.
 
 <a id="-project-structure"></a>
 

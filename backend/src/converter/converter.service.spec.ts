@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -12,7 +13,9 @@ describe('ConverterService', () => {
     convert = jest.fn(async (_input: string, output: string) => {
       await fs.writeFile(output, 'geometry');
     });
-    service = new ConverterService({ run: convert });
+    service = new ConverterService({
+      run: convert,
+    } as unknown as import('./gcv-runner.service').GcvRunner);
   });
   afterEach(() => fs.rm(root, { recursive: true, force: true }));
   const file = { originalname: 'part.obj', path: '/tmp/input.obj' } as Express.Multer.File;
@@ -37,5 +40,49 @@ describe('ConverterService', () => {
     await expect(service.convertToMultipleFormats(file, ['stl'], root)).rejects.toThrow(
       'produced no file'
     );
+  });
+  it('rejects oversized output and ZIP files', async () => {
+    const runner = {
+      run: jest.fn(async (_input: string, output: string) => {
+        await fs.writeFile(output, Buffer.alloc(2 * 1024 * 1024, 1));
+      }),
+    } as unknown as import('./gcv-runner.service').GcvRunner;
+    const bounded = new ConverterService(
+      runner,
+      new ConfigService({ MAX_CONVERSION_OUTPUT_MB: 1 })
+    );
+    await expect(bounded.convertToMultipleFormats(file, ['stl'], root)).rejects.toMatchObject({
+      status: 413,
+    });
+    const zipBounded = new ConverterService(
+      runner,
+      new ConfigService({ MAX_CONVERSION_ZIP_MB: 0.00001 })
+    );
+    await expect(
+      zipBounded.convertToMultipleFormats(file, ['stl', 'ply'], root)
+    ).rejects.toMatchObject({ status: 413 });
+  });
+  it('reserves free space for every requested output before running gcv', async () => {
+    const stat = jest
+      .spyOn(fs, 'statfs')
+      .mockResolvedValue({ bavail: 400, bsize: 1024 * 1024 } as Awaited<
+        ReturnType<typeof fs.statfs>
+      >);
+    try {
+      const bounded = new ConverterService(
+        { run: convert } as unknown as import('./gcv-runner.service').GcvRunner,
+        new ConfigService({ MIN_FREE_DISK_MB: 256, MAX_CONVERSION_OUTPUT_MB: 100 })
+      );
+      await expect(bounded.convertToMultipleFormats(file, ['stl'], root)).resolves.toHaveProperty(
+        'filePath'
+      );
+      convert.mockClear();
+      await expect(
+        bounded.convertToMultipleFormats(file, ['stl', 'ply'], root)
+      ).rejects.toMatchObject({ status: 507 });
+    } finally {
+      stat.mockRestore();
+    }
+    expect(convert).not.toHaveBeenCalled();
   });
 });

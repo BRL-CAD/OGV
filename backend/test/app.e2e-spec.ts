@@ -28,6 +28,9 @@ describe('Upload pipeline HTTP', () => {
   beforeAll(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'ogv-http-'));
     process.env.STORAGE_ROOT = root;
+    process.env.ARCHIVE_ROOT = root + '-archive';
+    await fs.mkdir(process.env.ARCHIVE_ROOT);
+    await fs.writeFile(path.join(process.env.ARCHIVE_ROOT, '.ogv-archive'), 'test');
     process.env.DATABASE_URL = 'postgresql://unused:unused@127.0.0.1:1/unused';
     process.env.PUBLIC_BASE_URL = 'http://localhost:3000';
     process.env.FRONTEND_ORIGIN = 'http://localhost:3001';
@@ -47,8 +50,12 @@ describe('Upload pipeline HTTP', () => {
         expireProcessingUpload: (id: string) => {
           const row = rows.get(id);
           if (!row || row.status !== 'processing') return Promise.resolve(false);
-          row.status = 'expired';
+          row.status = 'cleanup_pending';
           return Promise.resolve(true);
+        },
+        markUploadFailed: (id: string) => {
+          rows.get(id)!.status = 'failed';
+          return Promise.resolve({ count: 1 });
         },
         getAllUploads: () => Promise.resolve([...rows.values()]),
         getUploadById: (id: string) => Promise.resolve(rows.get(id)),
@@ -79,7 +86,10 @@ describe('Upload pipeline HTTP', () => {
   });
   afterAll(async () => {
     await app?.close();
-    if (root) await fs.rm(root, { recursive: true, force: true });
+    if (root) {
+      await fs.rm(root, { recursive: true, force: true });
+      await fs.rm(root + '-archive', { recursive: true, force: true });
+    }
   });
 
   function upload(content = model, filename = 'part.obj') {
@@ -140,7 +150,7 @@ describe('Upload pipeline HTTP', () => {
       .attach('thumbnailImage', Buffer.from('fake'), 'fake.png')
       .expect(400);
     await upload(Buffer.alloc(20 * 1024 * 1024 + 1)).expect(413);
-    expect([...rows.values()].every((row) => row.status === 'expired')).toBe(true);
+    expect([...rows.values()].every((row) => row.status === 'failed')).toBe(true);
     expect(await fs.readdir(path.join(root, 'models'))).toEqual([]);
   });
   it('rolls back on database failure and allows the next upload', async () => {
@@ -168,9 +178,9 @@ describe('Upload pipeline HTTP', () => {
     const response = await upload().expect(201);
     const id = (response.body as { uploadId: string }).uploadId;
     rows.get(id)!.createdAt = new Date(Date.now() - 25 * 3_600_000);
-    await request(app.getHttpServer()).get(`/model/${id}`).expect(404);
+    await request(app.getHttpServer()).get(`/model/${id}`).expect(410);
     for (const kind of ['original', 'converted', 'thumbnail']) {
-      await request(app.getHttpServer()).get(`/files/${id}/${kind}`).expect(404);
+      await request(app.getHttpServer()).get(`/files/${id}/${kind}`).expect(410);
     }
     expect((await fs.readdir(path.join(root, 'models', id))).sort()).toEqual([
       'converted.obj',

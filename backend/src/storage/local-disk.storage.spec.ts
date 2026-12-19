@@ -8,10 +8,19 @@ import { LocalDiskStorage } from './local-disk.storage';
 describe('LocalDiskStorage', () => {
   let root: string;
   let storage: LocalDiskStorage;
+  const archiveExists = (key: string) =>
+    fs.access(path.join(root, 'test-archive', key)).then(
+      () => true,
+      () => false
+    );
   beforeEach(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'ogv-storage-'));
-    storage = new LocalDiskStorage(new ConfigService({ STORAGE_ROOT: root }));
+    storage = new LocalDiskStorage(
+      new ConfigService({ STORAGE_ROOT: root, ARCHIVE_ROOT: path.join(root, 'test-archive') })
+    );
     await storage.onModuleInit();
+    await fs.mkdir(path.join(root, 'test-archive'), { recursive: true });
+    await fs.writeFile(path.join(root, 'test-archive', '.ogv-archive'), 'test');
   });
   afterEach(() => fs.rm(root, { recursive: true, force: true }));
 
@@ -86,7 +95,9 @@ describe('LocalDiskStorage', () => {
     const workspace = await storage.createWorkspace();
     await fs.writeFile(path.join(workspace.path, 'original.obj'), 'retained');
     await storage.save('models/existing', workspace.path);
-    const restarted = new LocalDiskStorage(new ConfigService({ STORAGE_ROOT: root }));
+    const restarted = new LocalDiskStorage(
+      new ConfigService({ STORAGE_ROOT: root, ARCHIVE_ROOT: path.join(root, 'test-archive') })
+    );
     await restarted.onModuleInit();
     expect(await restarted.exists('models/existing/original.obj')).toBe(true);
   });
@@ -111,21 +122,23 @@ describe('LocalDiskStorage', () => {
     await storage.archiveUpload(id);
     expect(await storage.exists(`models/${id}`)).toBe(false);
     for (const file of files) {
-      expect(await fs.readFile(await storage.pathFor(`archived/${id}/${file}`), 'utf8')).toBe(file);
+      expect(await fs.readFile(path.join(root, `test-archive/${id}/${file}`), 'utf8')).toBe(file);
     }
-    const restarted = new LocalDiskStorage(new ConfigService({ STORAGE_ROOT: root }));
+    const restarted = new LocalDiskStorage(
+      new ConfigService({ STORAGE_ROOT: root, ARCHIVE_ROOT: path.join(root, 'test-archive') })
+    );
     await restarted.onModuleInit();
-    expect(await restarted.exists(`archived/${id}/converted.obj`)).toBe(true);
+    expect(await archiveExists(`${id}/converted.obj`)).toBe(true);
   });
 
   it('preserves both folders on an archive collision', async () => {
     const id = randomUUID();
-    for (const prefix of ['models', 'archived']) {
+    for (const prefix of ['models', 'test-archive']) {
       await fs.mkdir(await storage.pathFor(`${prefix}/${id}`));
       await fs.writeFile(await storage.pathFor(`${prefix}/${id}/converted.obj`), prefix);
     }
-    await expect(storage.archiveUpload(id)).rejects.toThrow('archive already exists');
-    for (const prefix of ['models', 'archived']) {
+    await expect(storage.archiveUpload(id)).rejects.toThrow('Archive verification failed');
+    for (const prefix of ['models', 'test-archive']) {
       expect(
         await fs.readFile(await storage.pathFor(`${prefix}/${id}/converted.obj`), 'utf8')
       ).toBe(prefix);
@@ -133,12 +146,74 @@ describe('LocalDiskStorage', () => {
   });
 
   it('skips unpublished uploads and rejects unsafe IDs and symlinks', async () => {
-    await expect(storage.archiveUpload(randomUUID())).resolves.toBeUndefined();
+    await expect(storage.archiveUpload(randomUUID())).resolves.toBe(false);
     await expect(storage.archiveUpload('../models')).rejects.toThrow('Invalid upload ID');
     const id = randomUUID();
     await fs.mkdir(await storage.pathFor(`models/${id}`));
-    await fs.symlink(os.tmpdir(), path.join(root, 'archived', id));
+    await fs.symlink(os.tmpdir(), path.join(root, 'test-archive', id));
     await expect(storage.archiveUpload(id)).rejects.toThrow('Symlinks');
     expect(await storage.exists(`models/${id}`)).toBe(true);
+  });
+  it('requires the archive mount marker and preserves source files when unavailable', async () => {
+    const id = randomUUID();
+    await fs.mkdir(path.join(root, 'models', id));
+    await fs.unlink(path.join(root, 'test-archive', '.ogv-archive'));
+    await expect(storage.archiveUpload(id)).rejects.toThrow();
+    expect(await storage.exists(`models/${id}`)).toBe(true);
+  });
+
+  it('retries an interrupted source deletion after verifying the complete archive', async () => {
+    const id = randomUUID();
+    const source = path.join(root, 'models', id);
+    await fs.mkdir(source);
+    await fs.writeFile(path.join(source, 'original.obj'), 'original');
+    await fs.writeFile(path.join(source, 'converted.obj'), 'converted');
+    const originalRm: typeof fs.rm = fs.rm;
+    const remove = jest.spyOn(fs, 'rm').mockImplementation(async (target, options) => {
+      if (String(target) === source) {
+        await fs.unlink(path.join(source, 'original.obj'));
+        throw new Error('Interrupted deletion');
+      }
+      return originalRm(target, options);
+    });
+    try {
+      await expect(storage.archiveUpload(id)).rejects.toThrow('Interrupted deletion');
+    } finally {
+      remove.mockRestore();
+    }
+    expect(await storage.archiveUpload(id)).toBe(true);
+    expect(await storage.exists(`models/${id}`)).toBe(false);
+    expect(await fs.readFile(path.join(root, 'test-archive', id, 'original.obj'), 'utf8')).toBe(
+      'original'
+    );
+  });
+
+  it('rejects uploads before creating a workspace when disk space is low', async () => {
+    const stat = jest
+      .spyOn(fs, 'statfs')
+      .mockResolvedValue({ bavail: 0, bsize: 4096 } as Awaited<ReturnType<typeof fs.statfs>>);
+    try {
+      await expect(storage.createWorkspace()).rejects.toMatchObject({ status: 507 });
+    } finally {
+      stat.mockRestore();
+    }
+    expect(await fs.readdir(path.join(root, 'tmp'))).toEqual([]);
+  });
+  it('publishes only verified copies with renames confined to the archive filesystem', async () => {
+    const id = randomUUID();
+    const source = path.join(root, 'models', id);
+    const archive = path.join(root, 'test-archive');
+    await fs.mkdir(source);
+    await fs.writeFile(path.join(source, 'converted.obj'), 'geometry');
+    const rename = jest.spyOn(fs, 'rename');
+    try {
+      expect(await storage.archiveUpload(id)).toBe(true);
+      for (const [from, to] of rename.mock.calls) {
+        expect(String(from).startsWith(archive + path.sep)).toBe(true);
+        expect(String(to).startsWith(archive + path.sep)).toBe(true);
+      }
+    } finally {
+      rename.mockRestore();
+    }
   });
 });

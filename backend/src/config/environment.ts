@@ -26,5 +26,30 @@ export function validateEnvironment(values: Record<string, unknown>): Record<str
   }
   const root = values.STORAGE_ROOT ?? './storage';
   if (typeof root !== 'string' || !root.trim()) throw new Error('STORAGE_ROOT must be a path');
-  return { ...values, STORAGE_ROOT: path.resolve(root) };
+  const archive = values.ARCHIVE_ROOT;
+  if (typeof archive !== 'string' || !archive.trim()) throw new Error('ARCHIVE_ROOT is required');
+  const archiveRoot = path.resolve(archive);
+  const storageRoot = path.resolve(root);
+  if (
+    archiveRoot === storageRoot ||
+    archiveRoot.startsWith(storageRoot + path.sep) ||
+    storageRoot.startsWith(archiveRoot + path.sep)
+  ) {
+    throw new Error('ARCHIVE_ROOT must be outside STORAGE_ROOT');
+  }
+  const defaults = {
+    GCV_CONCURRENCY: 2,
+    GCV_MAX_QUEUE: 20,
+    CONVERSION_REQUEST_TIMEOUT_MS: 300000,
+    MIN_FREE_DISK_MB: 256,
+    MAX_CONVERSION_OUTPUT_MB: 100,
+    MAX_CONVERSION_ZIP_MB: 250,
+  };
+  for (const [name, fallback] of Object.entries(defaults)) {
+    const value = Number(values[name] ?? fallback);
+    if (!Number.isSafeInteger(value) || value < (name === 'GCV_MAX_QUEUE' ? 0 : 1))
+      throw new Error(name + ' must be a positive integer');
+    values[name] = value;
+  }
+  return { ...values, STORAGE_ROOT: storageRoot, ARCHIVE_ROOT: archiveRoot };
 }

@@ -14,10 +14,19 @@ describe('Weekly storage cleanup', () => {
   let rows: { id: string; status: string; createdAt: Date }[];
   let claim: jest.Mock;
   let markArchived: jest.Mock;
+  const archiveExists = (key: string) =>
+    fs.access(path.join(root, 'test-archive', key)).then(
+      () => true,
+      () => false
+    );
   beforeEach(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'ogv-weekly-'));
-    storage = new LocalDiskStorage(new ConfigService({ STORAGE_ROOT: root }));
+    storage = new LocalDiskStorage(
+      new ConfigService({ STORAGE_ROOT: root, ARCHIVE_ROOT: path.join(root, 'test-archive') })
+    );
     await storage.onModuleInit();
+    await fs.mkdir(path.join(root, 'test-archive'), { recursive: true });
+    await fs.writeFile(path.join(root, 'test-archive', '.ogv-archive'), 'test');
     rows = [];
     markArchived = jest.fn((id: string) => {
       const row = rows.find((row) => row.id === id && row.status === 'expired');
@@ -26,15 +35,25 @@ describe('Weekly storage cleanup', () => {
     });
     claim = jest.fn((cutoff: Date) => {
       for (const row of rows) {
-        if (row.status === 'processing' && row.createdAt < cutoff) row.status = 'expired';
+        if (row.status === 'processing' && row.createdAt < cutoff) row.status = 'cleanup_pending';
       }
       return Promise.resolve({ count: 1 });
     });
     service = new StorageCleanupService(
       {
+        getPendingCleanupIds: (after?: string) =>
+          Promise.resolve(
+            after
+              ? []
+              : rows.filter((row) => row.status === 'cleanup_pending').map(({ id }) => ({ id }))
+          ),
         updateExpiredModels: () => Promise.resolve({ updatedCount: 0 }),
         expireStaleProcessingUploads: claim,
         markUploadArchived: markArchived,
+        markUploadFailed: jest.fn((id: string) => {
+          rows.find((row) => row.id === id)!.status = 'failed';
+          return Promise.resolve({ count: 1 });
+        }),
         getExpiredUploadIds: (after?: string) =>
           Promise.resolve(
             after ? [] : rows.filter((row) => row.status === 'expired').map(({ id }) => ({ id }))
@@ -69,11 +88,11 @@ describe('Weekly storage cleanup', () => {
     await service.cleanup();
     expect(await storage.exists(`models/${expired.id}`)).toBe(false);
     expect(await storage.exists(`models/${crashed.id}`)).toBe(false);
-    expect(crashed.status).toBe('archived');
+    expect(crashed.status).toBe('failed');
     expect(expired.status).toBe('archived');
-    for (const row of [expired, crashed]) {
+    for (const row of [expired]) {
       expect(
-        await fs.readFile(await storage.pathFor(`archived/${row.id}/converted.obj`), 'utf8')
+        await fs.readFile(path.join(root, `test-archive/${row.id}/converted.obj`), 'utf8')
       ).toBe('geometry');
     }
     expect(await storage.exists(`models/${active.id}`)).toBe(true);
@@ -100,8 +119,8 @@ describe('Weekly storage cleanup', () => {
     archive.mockRestore();
     await service.cleanup();
     expect(await storage.exists(`models/${failed.id}`)).toBe(false);
-    expect(await storage.exists(`archived/${failed.id}/converted.obj`)).toBe(true);
-    expect(await storage.exists(`archived/${other.id}/converted.obj`)).toBe(true);
+    expect(await archiveExists(`${failed.id}/converted.obj`)).toBe(true);
+    expect(await archiveExists(`${other.id}/converted.obj`)).toBe(true);
     expect(failed.status).toBe('archived');
   });
 
@@ -110,7 +129,7 @@ describe('Weekly storage cleanup', () => {
     markArchived.mockRejectedValueOnce(new Error('Database unavailable'));
     await service.cleanup();
     expect(row.status).toBe('expired');
-    expect(await storage.exists(`archived/${row.id}/converted.obj`)).toBe(true);
+    expect(await archiveExists(`${row.id}/converted.obj`)).toBe(true);
     expect(await storage.exists(`models/${row.id}`)).toBe(false);
     await service.cleanup();
     expect(row.status).toBe('archived');
@@ -123,7 +142,7 @@ describe('Weekly storage cleanup', () => {
     const row = await model('expired');
     await storage.delete(`models/${row.id}`);
     await service.cleanup();
-    expect(row.status).toBe('expired');
+    expect(row.status).toBe('failed');
     expect(markArchived).not.toHaveBeenCalled();
   });
 
@@ -134,6 +153,46 @@ describe('Weekly storage cleanup', () => {
     expect(await storage.exists(`models/${crashed.id}`)).toBe(true);
     await service.cleanup();
     expect(await storage.exists(`models/${crashed.id}`)).toBe(false);
-    expect(await storage.exists(`archived/${crashed.id}/converted.obj`)).toBe(true);
+    expect(await archiveExists(`${crashed.id}/converted.obj`)).toBe(false);
+  });
+  it('retries failed upload deletion without creating an archive', async () => {
+    const row = await model('cleanup_pending');
+    const remove = jest
+      .spyOn(storage, 'delete')
+      .mockRejectedValueOnce(new Error('Disk unavailable'));
+    await service.cleanup();
+    expect(row.status).toBe('cleanup_pending');
+    remove.mockRestore();
+    await service.cleanup();
+    expect(row.status).toBe('failed');
+    expect(await storage.exists(`models/${row.id}`)).toBe(false);
+    expect(await archiveExists(row.id)).toBe(false);
+  });
+
+  it('retries when a source file disappears during verification but its directory remains', async () => {
+    const row = await model('expired');
+    const source = await storage.pathFor(`models/${row.id}`);
+    const originalRm: typeof fs.rm = fs.rm;
+    const remove = jest.spyOn(fs, 'rm').mockImplementation((target, options) => {
+      if (String(target) === source) return Promise.reject(new Error('Delete interrupted'));
+      return originalRm(target, options);
+    });
+    await service.cleanup();
+    remove.mockRestore();
+    const originalStat: typeof fs.lstat = fs.lstat;
+    let failed = false;
+    const stat = jest.spyOn(fs, 'lstat').mockImplementation((target, options) => {
+      if (!failed && String(target) === path.join(source, 'converted.obj')) {
+        failed = true;
+        return Promise.reject(Object.assign(new Error('Disappeared'), { code: 'ENOENT' }));
+      }
+      return originalStat(target, options);
+    });
+    await service.cleanup();
+    stat.mockRestore();
+    expect(row.status).toBe('expired');
+    await service.cleanup();
+    expect(row.status).toBe('archived');
+    expect(await storage.exists(`models/${row.id}`)).toBe(false);
   });
 });

@@ -44,9 +44,14 @@ describe('FilesController HTTP', () => {
       thumbnailUrl: `/files/${id}/thumbnail`,
     };
     getRow.mockResolvedValue(row);
-    const config = new ConfigService({ STORAGE_ROOT: root });
+    const config = new ConfigService({
+      STORAGE_ROOT: root,
+      ARCHIVE_ROOT: path.join(root, 'test-archive'),
+    });
     const storage = new LocalDiskStorage(config);
     await storage.onModuleInit();
+    await fs.mkdir(path.join(root, 'test-archive'), { recursive: true });
+    await fs.writeFile(path.join(root, 'test-archive', '.ogv-archive'), 'test');
     await fs.mkdir(path.join(root, 'models', id));
     for (const file of ['original.obj', 'converted.obj', 'thumbnail.webp']) {
       await fs.writeFile(path.join(root, 'models', id, file), 'geometry');
@@ -90,14 +95,16 @@ describe('FilesController HTTP', () => {
   });
   it('blocks expired timestamps before the hourly job changes status and retains files', async () => {
     row.createdAt = new Date(Date.now() - 3_600_000);
-    await request(app.getHttpServer()).get(`/files/${id}/original`).expect(404);
+    await request(app.getHttpServer()).get(`/files/${id}/original`).expect(410);
     expect(await fs.readFile(path.join(root, 'models', id, 'original.obj'), 'utf8')).toBe(
       'geometry'
     );
   });
   it('blocks inactive, missing and missing-file records', async () => {
     row.status = 'expired';
-    await request(app.getHttpServer()).get(`/files/${id}/converted`).expect(404);
+    await request(app.getHttpServer()).get(`/files/${id}/converted`).expect(410);
+    row.status = 'archived';
+    await request(app.getHttpServer()).get(`/files/${id}/converted`).expect(410);
     row.status = 'active';
     await fs.unlink(path.join(root, 'models', id, 'converted.obj'));
     await request(app.getHttpServer()).get(`/files/${id}/converted`).expect(404);

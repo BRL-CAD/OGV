@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
-import { isModelActive } from './model-access';
+import { isModelActive, rejectExpiredModel } from './model-access';
 import { modelResponse } from './model-response';
 
 @Injectable()
@@ -21,6 +21,7 @@ export class ModelService {
 
   async getUploadById(id: string) {
     const row = await this.prisma.getUploadById(id);
+    if (row) rejectExpiredModel(row);
     if (!row || !isModelActive(row)) throw new NotFoundException('Upload not found');
     return {
       success: true,

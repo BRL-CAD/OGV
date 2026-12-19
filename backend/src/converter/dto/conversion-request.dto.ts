@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { ArrayNotEmpty, ArrayUnique, IsArray, IsIn } from 'class-validator';
+import { ArrayMaxSize, ArrayNotEmpty, ArrayUnique, IsArray, IsIn } from 'class-validator';
 import { OutputFormats } from '../../constants';
 
 export class ConversionRequestDto {
@@ -20,6 +20,7 @@ export class ConversionRequestDto {
       : formats;
   })
   @IsArray()
+  @ArrayMaxSize(5)
   @ArrayNotEmpty()
   @ArrayUnique()
   @IsIn(OutputFormats, { each: true })

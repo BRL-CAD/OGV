@@ -66,15 +66,18 @@ storage/
     original.<ext>
     converted.obj
     thumbnail.webp
-  archived/<upload-uuid>/   expired model assets retained by the weekly job
+archive/                   separate ARCHIVE_ROOT mount
+  .ogv-archive             operator-provisioned mount marker
+  <upload-uuid>/           verified expired model assets
+  .incoming/               copies awaiting verification and publication
+  .receipts/               verification records for interrupted source deletion
 ```
 
-The tmp, models, and archived directories must share a filesystem. A complete upload directory is
+The tmp and models directories must share a filesystem. ARCHIVE_ROOT must be outside STORAGE_ROOT and can reside on another disk or an NFS mount. A complete upload directory is
 published with one rename after creating its database row with status `processing`.
 After publication, a conditional database update changes the status to `active`
 and sets createdAt to the activation time so processing does not shorten the
-model's lifetime. Normal failures mark processing rows expired and remove their
-files. If activation committed but its acknowledgement was lost, active files
+model's lifetime. Normal failures mark processing rows cleanup_pending, remove their files, then mark the rows failed. Failed rows are retained for statistics. If activation committed but its acknowledgement was lost, active files
 are preserved. Request completion or failure removes its temp workspace.
 Thumbnails are decoded and
 re-encoded to WebP, at most 1024 by 1024 pixels. Model format validation uses the
@@ -86,10 +89,9 @@ PUBLIC_BASE_URL. File paths are built by the server, never from database URLs
 or original user filenames. Range and HEAD requests are supported. File
 responses use `nosniff` and `private, no-store`; originals are attachments.
 
-File serving and model lookup reject inactive models and elapsed expiry timestamps
-immediately. The hourly expiration job changes status to `expired`. Every Sunday
+File serving and model lookup return 410 for expired or archived models, including elapsed active timestamps, and 404 for missing rows. The hourly expiration job changes status to `expired`. Every Sunday
 at 00:00 UTC, the weekly cleanup job moves folders for expired rows from models/
-to archived/ and marks processing rows older than one hour expired before archiving their files.
+to ARCHIVE_ROOT/ and marks processing rows older than one hour cleanup_pending before deleting their files and marking them failed.
 Conditional status updates prevent cleanup from claiming an upload that has
 already become active, and prevent activation after cleanup has claimed it.
 The same weekly job removes abandoned temp directories older than one hour,
@@ -97,10 +99,32 @@ while retaining workspaces used by live requests. Database rows are retained.
 After a successful move, the row changes from `expired` to `archived` and is excluded
 from future weekly scans. If the database update fails after a move, the next run
 recognizes the existing archive and retries the update. Rows without any published
-or archived folder remain `expired`. Archive failures are retried on a later weekly run. Archived assets remain on disk
+or archived folder become `failed`. Archive failures are retried on a later weekly run. Archived assets remain on disk
 and cannot be downloaded through the API. Repeated runs leave existing archives intact.
 A database outage prevents model archiving, while temporary workspace cleanup can still run.
-Back up PostgreSQL together with the models and archived directories.
+Back up PostgreSQL together with active storage and ARCHIVE_ROOT.
+
+Provision the archive mount and create its `.ogv-archive` marker before enabling
+archiving. The application checks this marker and never creates it automatically.
+For example, after mounting the archive disk, run `touch /mnt/ogv-archive/.ogv-archive`
+and set `ARCHIVE_ROOT=/mnt/ogv-archive`. The database stores relative API paths and requires no changes
+when the archive mount location changes. Migrate existing archived folders and
+verification receipts together when relocating the archive.
+
+Archiving copies into `.incoming/`, compares file names, counts, sizes, and SHA-256
+checksums, then publishes with a rename within the archive filesystem. It verifies
+the published archive before deleting the source and marking the row archived.
+Verification receipts allow a retry to finish interrupted source deletion.
+
+Conversion limits default to two concurrent gcv processes, twenty queued runs,
+five output formats per request, and a five-minute overall request deadline.
+Configure `GCV_CONCURRENCY`, `GCV_MAX_QUEUE`, and `CONVERSION_REQUEST_TIMEOUT_MS`.
+A full queue returns 503. Disconnects cancel queued work and kill running gcv.
+Before accepting multipart data, the backend checks free space with statfs and
+returns 507 below `MIN_FREE_DISK_MB` (default 256). Conversion outputs are capped
+at `MAX_CONVERSION_OUTPUT_MB` (default 100) and ZIPs at `MAX_CONVERSION_ZIP_MB`
+(default 250). prlimit enforces the per-file size limit at the OS level. Outputs are also monitored while gcv runs and checked again on exit.
+ZIP output is limited during streaming. Exceeding either size limit returns 413.
 
 ## API
 
@@ -133,18 +157,10 @@ yarn prisma migrate deploy
 
 ## Deployment
 
-See ../compose.yaml for a PostgreSQL service and a backend with a named storage
-volume mounted at /data/storage. Supply a database password and the public backend
-and frontend origins in the shell or Compose env file. Do not mount the storage
-root as a public static directory: every download must pass through FilesController.
-
-```sh
-POSTGRES_PASSWORD=change-me PUBLIC_BASE_URL=http://localhost:3000 FRONTEND_ORIGIN=http://localhost:3001 docker compose -f ../compose.yaml up --build -d
-```
-
-The existing Docker base image and BRL-CAD release are preserved. The image builds
-for Linux x86_64, matching the bundled BRL-CAD binary. Files persist in the named
-volume when containers are recreated; removing that volume deletes stored data.
+`STORAGE_ROOT` (`/data/storage` in Docker) must be mounted on a persistent volume.
+Uploads stored in the container filesystem are lost when the container is replaced
+during a rebuild or redeploy. Keep the storage directory private and serve downloads
+through the API.
 
 ## Verification
 
@@ -156,22 +172,17 @@ yarn test:e2e --runInBand
 
 HTTP tests open temporary localhost ports and use temporary storage roots, real
 Sharp image processing, and the installed gcv binary. Fault-injection tests use a
-mocked database. To run the PostgreSQL suite with Docker Compose:
+mocked database. To run the PostgreSQL suite, point `TEST_DATABASE_URL` at a
+running PostgreSQL test database and run from `backend/`:
 
 ```sh
-# From the repository root:
-docker compose -p ogv-storage-tests -f compose.test.yaml up -d --wait
-cd backend
 TEST_DATABASE_URL=postgresql://ogv_test:ogv_test@localhost:55434/ogv_test yarn test:e2e --runInBand
-# When finished, from the repository root:
-docker compose -p ogv-storage-tests -f compose.test.yaml down
 ```
 
 The PostgreSQL suite skips unless TEST_DATABASE_URL is explicitly set. It creates
 and drops only a randomly named test schema, applies the migration twice to verify
 idempotency, and tests real row creation and expiration. It never uses the configured
-application database implicitly. The Compose test service uses temporary storage;
-its database disappears when the test container is removed.
+application database implicitly.
 
 
 ## Development Rules & Guidelines

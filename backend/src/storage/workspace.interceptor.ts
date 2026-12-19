@@ -4,30 +4,94 @@ import {
   Inject,
   Injectable,
   Logger,
+  Optional,
+  RequestTimeoutException,
   NestInterceptor,
 } from '@nestjs/common';
-import { Request } from 'express';
+import { ConfigService } from '@nestjs/config';
+import { Request, Response } from 'express';
 import { defer, lastValueFrom } from 'rxjs';
 import { STORAGE_PROVIDER, StorageProvider } from './storage-provider';
 
-export type WorkspaceRequest = Request & { workspace: { key: string; path: string } };
+export type WorkspaceRequest = Request & {
+  workspace: { key: string; path: string };
+  conversion?: { signal: AbortSignal; deadline: number };
+};
 
 @Injectable()
 export class WorkspaceInterceptor implements NestInterceptor {
   private readonly logger = new Logger(WorkspaceInterceptor.name);
-  constructor(@Inject(STORAGE_PROVIDER) private readonly storage: StorageProvider) {}
+  constructor(
+    @Inject(STORAGE_PROVIDER) private readonly storage: StorageProvider,
+    @Optional() private readonly config?: ConfigService
+  ) {}
 
   intercept(context: ExecutionContext, next: CallHandler<unknown>) {
     return defer(async () => {
       const request = context.switchToHttp().getRequest<WorkspaceRequest>();
-      request.workspace = await this.storage.createWorkspace();
-      try {
-        return await lastValueFrom(next.handle());
-      } finally {
-        try {
-          await this.storage.delete(request.workspace.key);
-        } catch (error) {
+      const response = context.switchToHttp().getResponse?.<Response>();
+      const controller = new AbortController();
+      const timeout = this.config?.get<number>('CONVERSION_REQUEST_TIMEOUT_MS') ?? 300_000;
+      request.conversion = { signal: controller.signal, deadline: Date.now() + timeout };
+      let cleanup: Promise<void> | undefined;
+      let closed = false;
+      const release = () => {
+        if (!request.workspace) return Promise.resolve();
+        cleanup ??= this.storage.delete(request.workspace.key).catch((error: unknown) => {
           this.logger.error('Temporary workspace cleanup failed; the sweeper will retry', error);
+        });
+        return cleanup;
+      };
+      const close = () => {
+        closed = true;
+        clearTimeout(timer);
+        request.off?.('aborted', abort);
+        controller.abort();
+        void release();
+      };
+      const abort = () => controller.abort();
+      request.on?.('aborted', abort);
+      response?.once('close', close);
+      const expire = () => {
+        controller.abort();
+        request.destroy?.();
+        response?.destroy();
+        close();
+      };
+      const timer = setTimeout(expire, timeout);
+      try {
+        request.workspace = await this.storage.createWorkspace();
+        if (!closed && Date.now() >= request.conversion.deadline) expire();
+        if (
+          closed ||
+          controller.signal.aborted ||
+          request.destroyed ||
+          response?.destroyed ||
+          response?.closed
+        ) {
+          clearTimeout(timer);
+          request.off?.('aborted', abort);
+          response?.off('close', close);
+          await release();
+          return;
+        }
+      } catch (error) {
+        clearTimeout(timer);
+        request.off?.('aborted', abort);
+        response?.off('close', close);
+        throw error;
+      }
+      try {
+        const result = await lastValueFrom(next.handle());
+        if (controller.signal.aborted && !response?.destroyed)
+          throw new RequestTimeoutException('Request deadline exceeded');
+        return result;
+      } finally {
+        if (closed || !response) {
+          clearTimeout(timer);
+          request.off?.('aborted', abort);
+          response?.off('close', close);
+          await release();
         }
       }
     });

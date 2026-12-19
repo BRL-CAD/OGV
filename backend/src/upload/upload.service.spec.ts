@@ -33,6 +33,7 @@ describe('UploadService', () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'ogv-upload-'));
     const config = new ConfigService({
       STORAGE_ROOT: root,
+      ARCHIVE_ROOT: root + '-archive',
       PUBLIC_BASE_URL: 'http://localhost:3000',
     });
     storage = new LocalDiskStorage(config);
@@ -52,7 +53,7 @@ describe('UploadService', () => {
     expire = jest.fn((id) => {
       const row = rows.get(id)!;
       if (row.status !== 'processing') return Promise.resolve(false);
-      row.status = 'expired';
+      row.status = 'cleanup_pending';
       return Promise.resolve(true);
     });
     convert = jest.fn();
@@ -62,6 +63,10 @@ describe('UploadService', () => {
         createUpload: create,
         activateUpload: activate,
         expireProcessingUpload: expire,
+        markUploadFailed: jest.fn((id: string) => {
+          rows.get(id)!.status = 'failed';
+          return Promise.resolve({ count: 1 });
+        }),
       } as unknown as PrismaService,
       storage,
       config
@@ -156,7 +161,7 @@ describe('UploadService', () => {
       )
     ).rejects.toThrow('valid image');
     expect(await fs.readdir(path.join(root, 'models'))).toEqual([]);
-    expect([...rows.values()].every((row) => row.status === 'expired')).toBe(true);
+    expect([...rows.values()].every((row) => row.status === 'failed')).toBe(true);
     expect(activate).not.toHaveBeenCalled();
   });
   it('does not publish assets on conversion failure', async () => {
@@ -173,7 +178,7 @@ describe('UploadService', () => {
       )
     ).rejects.toThrow('conversion failed');
     expect(await fs.readdir(path.join(root, 'models'))).toEqual([]);
-    expect([...rows.values()].every((row) => row.status === 'expired')).toBe(true);
+    expect([...rows.values()].every((row) => row.status === 'failed')).toBe(true);
     expect(activate).not.toHaveBeenCalled();
   });
   it('registers processing before publishing and activates after all assets are published', async () => {
@@ -198,7 +203,7 @@ describe('UploadService', () => {
       service.upload(input.file, input.thumbnail, uploadBody, '127.0.0.1', input.workspace.path)
     ).rejects.toThrow('database unavailable');
     expect(await fs.readdir(path.join(root, 'models'))).toEqual([]);
-    expect([...rows.values()][0].status).toBe('expired');
+    expect([...rows.values()][0].status).toBe('failed');
   });
   it('retains active files if the activation acknowledgement is lost', async () => {
     const input = await inputs();
@@ -231,5 +236,22 @@ describe('UploadService', () => {
     expect(
       await fs.readFile(path.join(root, 'models', result.uploadId, 'converted.obj'), 'utf8')
     ).toBe('converted geometry');
+  });
+  it('leaves failed publication expired for cleanup when file deletion fails', async () => {
+    const input = await inputs();
+    activate.mockRejectedValueOnce(new Error('Activation failed'));
+    const remove = jest
+      .spyOn(storage, 'delete')
+      .mockRejectedValueOnce(new Error('Disk unavailable'));
+    try {
+      await expect(
+        service.upload(input.file, input.thumbnail, uploadBody, '127.0.0.1', input.workspace.path)
+      ).rejects.toThrow('Activation failed');
+      const row = [...rows.values()][0];
+      expect(row.status).toBe('cleanup_pending');
+      expect(await storage.exists(`models/${row.id}/converted.obj`)).toBe(true);
+    } finally {
+      remove.mockRestore();
+    }
   });
 });

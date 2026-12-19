@@ -36,7 +36,8 @@ export class ConverterController {
     const result = await this.converterService.convertToMultipleFormats(
       file,
       body.outputFormat,
-      request.workspace.path
+      request.workspace.path,
+      request.conversion
     );
     response.setHeader('X-Content-Type-Options', 'nosniff');
     // Keep the workspace alive until streaming ends, including interrupted downloads.

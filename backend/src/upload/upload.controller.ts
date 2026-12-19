@@ -46,7 +46,8 @@ export class UploadController {
       thumbnail,
       body,
       request.ip ?? request.socket.remoteAddress ?? 'unknown',
-      request.workspace.path
+      request.workspace.path,
+      request.conversion
     );
   }
 }

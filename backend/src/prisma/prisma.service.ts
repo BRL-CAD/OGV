@@ -87,19 +87,21 @@ export class PrismaService extends PrismaClient implements OnModuleDestroy {
     });
   }
 
-  async activateUpload(id: string): Promise<UploadModel> {
+  async activateUpload(id: string): Promise<UploadModelWithoutIP> {
     const result = await this.uploadModel.updateMany({
       where: { id, status: 'processing' },
       data: { status: 'active', createdAt: new Date() },
     });
     if (result.count !== 1) throw new ConflictException('Upload is no longer processing');
-    return this.uploadModel.findUniqueOrThrow({ where: { id } });
+    const row = await this.getUploadById(id);
+    if (!row) throw new ConflictException('Upload disappeared');
+    return row;
   }
 
   async expireProcessingUpload(id: string): Promise<boolean> {
     const result = await this.uploadModel.updateMany({
       where: { id, status: 'processing' },
-      data: { status: 'expired' },
+      data: { status: 'cleanup_pending' },
     });
     return result.count === 1;
   }
@@ -107,7 +109,7 @@ export class PrismaService extends PrismaClient implements OnModuleDestroy {
   async expireStaleProcessingUploads(olderThan: Date) {
     return this.uploadModel.updateMany({
       where: { status: 'processing', createdAt: { lt: olderThan } },
-      data: { status: 'expired' },
+      data: { status: 'cleanup_pending' },
     });
   }
 
@@ -120,10 +122,26 @@ export class PrismaService extends PrismaClient implements OnModuleDestroy {
     });
   }
 
+  async getPendingCleanupIds(lastSeenId?: string): Promise<{ id: string }[]> {
+    return this.uploadModel.findMany({
+      where: { status: 'cleanup_pending', ...(lastSeenId ? { id: { gt: lastSeenId } } : {}) },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+      take: 100,
+    });
+  }
+
   async markUploadArchived(id: string) {
     return this.uploadModel.updateMany({
       where: { id, status: 'expired' },
       data: { status: 'archived' },
+    });
+  }
+
+  async markUploadFailed(id: string) {
+    return this.uploadModel.updateMany({
+      where: { id, status: { in: ['expired', 'cleanup_pending'] } },
+      data: { status: 'failed' },
     });
   }
 

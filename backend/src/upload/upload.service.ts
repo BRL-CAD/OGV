@@ -1,10 +1,17 @@
-import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  RequestTimeoutException,
+  Inject,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as sharp from 'sharp';
 import { UploadRequestDto } from './dto/UploadRequest.dto';
+import { ConversionContext } from '../converter/gcv-runner.service';
 import { ConverterService } from '../converter/converter.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { STORAGE_PROVIDER, StorageProvider } from '../storage/storage-provider';
@@ -26,7 +33,8 @@ export class UploadService {
     thumbnail: Express.Multer.File,
     body: UploadRequestDto,
     userIP: string,
-    workspace: string
+    workspace: string,
+    context?: ConversionContext
   ) {
     const id = randomUUID();
     const key = `models/${id}`;
@@ -64,11 +72,20 @@ export class UploadService {
       if (extension === 'obj') {
         await fs.copyFile(file.path, path.join(ready, 'converted.obj'));
       } else {
-        const converted = await this.converter.convertToMultipleFormats(file, ['obj'], workspace);
+        const converted = await this.converter.convertToMultipleFormats(
+          file,
+          ['obj'],
+          workspace,
+          context
+        );
         await fs.rename(converted.filePath, path.join(ready, 'converted.obj'));
       }
       await fs.rename(file.path, path.join(ready, `original.${extension}`));
+      if (context?.signal?.aborted || (context?.deadline && Date.now() >= context.deadline))
+        throw new RequestTimeoutException('Upload request deadline exceeded');
       await this.storage.save(key, ready);
+      if (context?.signal?.aborted || (context?.deadline && Date.now() >= context.deadline))
+        throw new RequestTimeoutException('Upload request deadline exceeded');
       const row = await this.prisma.activateUpload(id);
       return {
         success: true,
@@ -80,7 +97,10 @@ export class UploadService {
         try {
           // Claim failure before deleting. An activation whose acknowledgement was lost
           // may have committed, in which case its active files must remain available.
-          if (await this.prisma.expireProcessingUpload(id)) await this.storage.delete(key);
+          if (await this.prisma.expireProcessingUpload(id)) {
+            await this.storage.delete(key);
+            await this.prisma.markUploadFailed(id);
+          }
         } catch (cleanupError) {
           this.logger.error('Upload cleanup failed; weekly cleanup will retry', cleanupError);
         }

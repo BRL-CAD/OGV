@@ -49,7 +49,15 @@ describe('ModelService', () => {
       `https://api.example/files/${id}/thumbnail`
     );
   });
-  it.each([null, { ...active, status: 'expired' }, { ...active, createdAt: new Date(0) }])(
+  it.each([
+    { ...active, status: 'expired' },
+    { ...active, status: 'archived' },
+    { ...active, createdAt: new Date(0) },
+  ])('returns 410 for expired model %j', async (row) => {
+    getUploadById.mockResolvedValue(row);
+    await expect(service.getUploadById(id)).rejects.toMatchObject({ status: 410 });
+  });
+  it.each([null, { ...active, status: 'processing' }, { ...active, status: 'failed' }])(
     'returns 404 for unavailable model %j',
     async (row) => {
       getUploadById.mockResolvedValue(row);
