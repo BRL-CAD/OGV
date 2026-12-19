@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { PrismaService } from 'src/prisma/prisma.service';
+import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
 export class ModelService {
@@ -24,18 +24,22 @@ export class ModelService {
   async getUploadById(id: string) {
     try {
       const upload = await this.prisma.getUploadById(id);
-      if (upload && upload.status === 'active') {
-        return {
-          success: true,
-          data: upload,
-        };
-      }
       if (!upload) {
         return {
           success: false,
           error: 'Upload not found',
         };
       }
+      if (upload.status === 'active') {
+        return {
+          success: true,
+          data: upload,
+        };
+      }
+      return {
+        success: false,
+        error: upload.status === 'expired' ? 'Upload has expired' : 'Upload not found',
+      };
     } catch (error) {
       console.error('Failed to get upload by ID:', error);
       return {
