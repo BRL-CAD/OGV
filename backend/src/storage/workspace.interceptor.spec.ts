@@ -65,6 +65,46 @@ describe('WorkspaceInterceptor', () => {
     expect(await fs.readdir(path.join(root, 'tmp'))).toEqual([]);
     expect(response.listenerCount('close')).toBe(0);
   });
+  it('waits for cancelled processing to stop before deleting its workspace', async () => {
+    const request = new EventEmitter() as WorkspaceRequest;
+    const response = new EventEmitter();
+    const context = {
+      switchToHttp: () => ({ getRequest: () => request, getResponse: () => response }),
+    } as unknown as ExecutionContext;
+    const remove = jest.spyOn(storage, 'delete');
+    let stop!: () => void;
+    let started!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const result = lastValueFrom(
+      new WorkspaceInterceptor(storage).intercept(context, {
+        handle: () =>
+          defer(async () => {
+            request.workspaceProcessing = true;
+            started();
+            await new Promise<void>((resolve) => {
+              stop = resolve;
+            });
+            expect(await storage.exists(request.workspace.key)).toBe(true);
+            return 'stopped';
+          }),
+      })
+    );
+    const assertion = expect(result).rejects.toMatchObject({ status: 408 });
+    try {
+      await ready;
+      response.emit('close');
+      expect(request.conversion!.signal.aborted).toBe(true);
+      expect(remove).not.toHaveBeenCalled();
+      stop();
+      await assertion;
+      expect(remove).toHaveBeenCalledTimes(1);
+      expect(await storage.exists(request.workspace.key)).toBe(false);
+    } finally {
+      remove.mockRestore();
+    }
+  });
   it('closes an overdue request before the deadline timer runs and deletes its workspace once', async () => {
     const workspace = await storage.createWorkspace();
     let now = 1_000;

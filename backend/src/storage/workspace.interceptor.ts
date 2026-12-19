@@ -15,6 +15,7 @@ import { STORAGE_PROVIDER, StorageProvider } from './storage-provider';
 
 export type WorkspaceRequest = Request & {
   workspace: { key: string; path: string };
+  workspaceProcessing?: boolean;
   conversion?: { signal: AbortSignal; deadline: number };
 };
 
@@ -47,7 +48,8 @@ export class WorkspaceInterceptor implements NestInterceptor {
         clearTimeout(timer);
         request.off?.('aborted', abort);
         controller.abort();
-        void release();
+        // Multipart parsing may never settle after disconnect; processing must stop first.
+        if (!request.workspaceProcessing) void release();
       };
       const abort = () => controller.abort();
       request.on?.('aborted', abort);
@@ -87,6 +89,7 @@ export class WorkspaceInterceptor implements NestInterceptor {
           throw new RequestTimeoutException('Request deadline exceeded');
         return result;
       } finally {
+        request.workspaceProcessing = false;
         if (closed || !response) {
           clearTimeout(timer);
           request.off?.('aborted', abort);

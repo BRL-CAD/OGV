@@ -41,6 +41,7 @@ export class UploadController {
     const thumbnail = files?.thumbnailImage?.[0];
     if (!file || !thumbnail)
       throw new BadRequestException('Both model and thumbnail image are required');
+    request.workspaceProcessing = true;
     return this.uploadService.upload(
       file,
       thumbnail,

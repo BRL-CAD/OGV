@@ -74,6 +74,24 @@ describe('GcvRunner', () => {
     await queued;
   });
 
+  it('rechecks capacity when queued work starts and releases the slot on failure', async () => {
+    const runner = new GcvRunner(new ConfigService({ GCV_CONCURRENCY: 1 }));
+    const running = runner.run('/tmp/in', '/tmp/out');
+    const check = jest.fn().mockRejectedValue(new Error('Insufficient Storage'));
+    const queued = runner.run('/tmp/in', '/tmp/out2', 120000, { beforeStart: check });
+    const assertion = expect(queued).rejects.toThrow('Insufficient Storage');
+    expect(check).not.toHaveBeenCalled();
+    child.emit('close', 0);
+    await running;
+    await assertion;
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(spawn).toHaveBeenCalledTimes(1);
+  });
+  it('returns 413 when the OS file size limit terminates gcv', async () => {
+    const result = new GcvRunner().run('/tmp/in', '/tmp/out');
+    child.emit('close', null, 'SIGXFSZ');
+    await expect(result).rejects.toMatchObject({ status: 413 });
+  });
   it('expires a queued request at its overall deadline', async () => {
     jest.useFakeTimers();
     const runner = new GcvRunner(new ConfigService({ GCV_CONCURRENCY: 1 }));

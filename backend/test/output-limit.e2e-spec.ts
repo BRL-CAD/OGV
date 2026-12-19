@@ -16,9 +16,14 @@ describe('OS conversion file limit', () => {
       );
       process.env.PATH = root + path.delimiter + previousPath;
       const output = path.join(root, 'output.obj');
-      await expect(
-        new GcvRunner(new ConfigService({ MAX_CONVERSION_OUTPUT_MB: 1 })).run('input', output)
-      ).rejects.toThrow(/output too large/i);
+      const conversion = new GcvRunner(new ConfigService({ MAX_CONVERSION_OUTPUT_MB: 1 })).run(
+        'input',
+        output
+      );
+      await expect(conversion).rejects.toMatchObject({
+        status: 413,
+        message: expect.stringMatching(/output too large/i),
+      });
       expect((await fs.stat(output)).size).toBeLessThanOrEqual(1024 * 1024);
     } finally {
       process.env.PATH = previousPath;

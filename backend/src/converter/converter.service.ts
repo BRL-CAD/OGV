@@ -49,13 +49,19 @@ export class ConverterService {
     ) {
       throw new BadRequestException('Invalid input or output formats');
     }
-    const disk = await fs.statfs(this.config?.get<string>('STORAGE_ROOT') ?? workspace);
-    const required =
-      ((this.config?.get<number>('MIN_FREE_DISK_MB') ?? 256) +
-        (this.config?.get<number>('MAX_CONVERSION_OUTPUT_MB') ?? 100) * formats.length) *
-      1024 *
-      1024;
-    if (disk.bavail * disk.bsize < required) throw new HttpException('Insufficient Storage', 507);
+    const zipReserve =
+      formats.length > 1 ? (this.config?.get<number>('MAX_CONVERSION_ZIP_MB') ?? 250) : 0;
+    const checkSpace = async (remainingOutputs: number) => {
+      const disk = await fs.statfs(this.config?.get<string>('STORAGE_ROOT') ?? workspace);
+      const required =
+        ((this.config?.get<number>('MIN_FREE_DISK_MB') ?? 256) +
+          (this.config?.get<number>('MAX_CONVERSION_OUTPUT_MB') ?? 100) * remainingOutputs +
+          zipReserve) *
+        1024 *
+        1024;
+      if (disk.bavail * disk.bsize < required) throw new HttpException('Insufficient Storage', 507);
+    };
+    await checkSpace(formats.length);
     const outputDirectory = path.join(workspace, 'conversion');
     await fs.mkdir(outputDirectory, { recursive: true, mode: 0o700 });
     // Sequential conversion bounds CPU usage and ensures no child is still writing during rollback.
@@ -63,7 +69,10 @@ export class ConverterService {
     for (const format of formats) {
       const output = path.join(outputDirectory, `converted.${format}`);
       checkDeadline();
-      await this.runner.run(file.path, output, undefined, context);
+      await this.runner.run(file.path, output, undefined, {
+        ...context,
+        beforeStart: () => checkSpace(formats.length - files.length),
+      });
       const info = await fs.lstat(output).catch(() => null);
       if (!info?.isFile() || info.size === 0)
         throw new UnprocessableEntityException('Converter produced no file');
@@ -75,6 +84,8 @@ export class ConverterService {
     const downloadName = path.parse(path.basename(file.originalname)).name;
     if (files.length === 1)
       return { filePath: files[0], filename: `${downloadName}.${formats[0]}` };
+    await checkSpace(0);
+    checkDeadline();
     const zipPath = path.join(outputDirectory, 'converted.zip');
     const abort = new AbortController();
     const cancel = () => abort.abort();

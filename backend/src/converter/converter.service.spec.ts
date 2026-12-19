@@ -62,6 +62,66 @@ describe('ConverterService', () => {
       zipBounded.convertToMultipleFormats(file, ['stl', 'ply'], root)
     ).rejects.toMatchObject({ status: 413 });
   });
+  it('includes ZIP capacity before accepting multiple output formats', async () => {
+    const stat = jest
+      .spyOn(fs, 'statfs')
+      .mockResolvedValue({ bavail: 800, bsize: 1024 * 1024 } as Awaited<
+        ReturnType<typeof fs.statfs>
+      >);
+    try {
+      await expect(
+        service.convertToMultipleFormats(file, ['stl', 'ply', 'vrml', 'g', '3mf'], root)
+      ).rejects.toMatchObject({ status: 507 });
+      expect(convert).not.toHaveBeenCalled();
+    } finally {
+      stat.mockRestore();
+    }
+  });
+  it('rechecks the output and ZIP reserve when a conversion leaves the queue', async () => {
+    const stat = jest
+      .spyOn(fs, 'statfs')
+      .mockResolvedValueOnce({ bavail: 1000, bsize: 1024 * 1024 } as Awaited<
+        ReturnType<typeof fs.statfs>
+      >)
+      .mockResolvedValue({ bavail: 600, bsize: 1024 * 1024 } as Awaited<
+        ReturnType<typeof fs.statfs>
+      >);
+    convert.mockImplementation(async (_input, _output, _timeout, context) => {
+      await context.beforeStart();
+    });
+    try {
+      await expect(
+        service.convertToMultipleFormats(file, ['stl', 'ply'], root)
+      ).rejects.toMatchObject({ status: 507 });
+      expect(convert).toHaveBeenCalledTimes(1);
+      await expect(fs.access(path.join(root, 'conversion', 'converted.stl'))).rejects.toMatchObject(
+        { code: 'ENOENT' }
+      );
+    } finally {
+      stat.mockRestore();
+    }
+  });
+  it('rechecks space before creating the ZIP', async () => {
+    const stat = jest
+      .spyOn(fs, 'statfs')
+      .mockResolvedValueOnce({ bavail: 1000, bsize: 1024 * 1024 } as Awaited<
+        ReturnType<typeof fs.statfs>
+      >)
+      .mockResolvedValue({ bavail: 400, bsize: 1024 * 1024 } as Awaited<
+        ReturnType<typeof fs.statfs>
+      >);
+    try {
+      await expect(
+        service.convertToMultipleFormats(file, ['stl', 'ply'], root)
+      ).rejects.toMatchObject({ status: 507 });
+      expect(convert).toHaveBeenCalledTimes(2);
+      await expect(fs.access(path.join(root, 'conversion', 'converted.zip'))).rejects.toMatchObject(
+        { code: 'ENOENT' }
+      );
+    } finally {
+      stat.mockRestore();
+    }
+  });
   it('reserves free space for every requested output before running gcv', async () => {
     const stat = jest
       .spyOn(fs, 'statfs')

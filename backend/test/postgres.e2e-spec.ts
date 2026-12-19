@@ -74,6 +74,32 @@ databaseTests('PostgreSQL storage integration', () => {
     }
   });
 
+  it('preserves expired legacy Cloudinary rows during local archive cleanup', async () => {
+    const row = await prisma.uploadModel.create({
+      data: {
+        status: 'expired',
+        title: 'Legacy',
+        description: '',
+        category: 'engineering',
+        license: 'unknown',
+        expiresIn: 1,
+        originalFileName: 'part.obj',
+        originalFileFormat: 'obj',
+        originalFileSize: 1,
+        userIP: '',
+        originalFileUrl: 'https://res.cloudinary.com/ogv/raw/upload/part.obj',
+        convertedFileUrl: 'https://res.cloudinary.com/ogv/raw/upload/part.stl',
+        thumbnailUrl: 'https://res.cloudinary.com/ogv/image/upload/part.png',
+      },
+    });
+    await app.get(StorageCleanupService).cleanup();
+    expect((await prisma.uploadModel.findUniqueOrThrow({ where: { id: row.id } })).status).toBe(
+      'expired'
+    );
+    await expect(fs.access(path.join(root + '-archive', row.id))).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
+  });
   it('archives all 101 expired uploads in a single weekly run with a one-connection Prisma pool', async () => {
     const ids = Array.from({ length: 101 }, () => randomUUID());
     await prisma.uploadModel.createMany({

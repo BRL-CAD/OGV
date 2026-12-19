@@ -33,6 +33,7 @@ export class ConverterController {
     @Res() response: Response
   ) {
     if (!file) throw new BadRequestException('A model file is required');
+    request.workspaceProcessing = true;
     const result = await this.converterService.convertToMultipleFormats(
       file,
       body.outputFormat,

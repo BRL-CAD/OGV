@@ -115,7 +115,11 @@ export class PrismaService extends PrismaClient implements OnModuleDestroy {
 
   async getExpiredUploadIds(lastSeenId?: string): Promise<{ id: string }[]> {
     return this.uploadModel.findMany({
-      where: { status: 'expired', ...(lastSeenId ? { id: { gt: lastSeenId } } : {}) },
+      where: {
+        status: 'expired',
+        originalFileUrl: { startsWith: '/files/' },
+        ...(lastSeenId ? { id: { gt: lastSeenId } } : {}),
+      },
       select: { id: true },
       orderBy: { id: 'asc' },
       take: 100,

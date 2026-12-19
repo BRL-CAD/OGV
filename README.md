@@ -174,13 +174,16 @@ DATABASE_URL="postgresql://your_db_user:your_secure_password@localhost:5434/your
 
 ```env
 STORAGE_ROOT="./storage"
+ARCHIVE_ROOT="../ogv-archive"
 PUBLIC_BASE_URL="http://localhost:3000"
 FRONTEND_ORIGIN="http://localhost:3001"
 ```
 
 PUBLIC_BASE_URL and FRONTEND_ORIGIN are required origins without paths. The backend
 validates these settings at startup. STORAGE_ROOT replaces the old per-directory
-path settings. No third-party storage account is required.
+path settings. ARCHIVE_ROOT is required and must point outside STORAGE_ROOT to a
+provisioned archive mount containing an operator-created `.ogv-archive` marker.
+No third-party storage account is required.
 
 #### Frontend Environment Variables
 

@@ -11,7 +11,11 @@ import { spawn } from 'child_process';
 import { promises as fs } from 'fs';
 
 export const CONVERSION_TIMEOUT_MS = 120_000;
-export type ConversionContext = { signal?: AbortSignal; deadline?: number };
+export type ConversionContext = {
+  signal?: AbortSignal;
+  deadline?: number;
+  beforeStart?: () => Promise<void>;
+};
 
 type PendingRun = { start: () => void };
 
@@ -51,12 +55,9 @@ export class GcvRunner {
           clearTimeout(timer);
           context.signal?.removeEventListener('abort', cancel);
           this.active++;
-          void this.execute(
-            input,
-            output,
-            Math.min(timeoutMs, deadline - Date.now()),
-            context.signal
-          )
+          const execute = () =>
+            this.execute(input, output, Math.min(timeoutMs, deadline - Date.now()), context.signal);
+          void (context.beforeStart ? context.beforeStart().then(execute) : execute())
             .then(resolve, reject)
             .finally(() => {
               this.active--;
@@ -128,19 +129,16 @@ export class GcvRunner {
       });
       child.once('close', (code, signal) => {
         cleanup();
-        if (signal === 'SIGXFSZ')
-          reject(new UnprocessableEntityException('Conversion output too large'));
+        if (signal === 'SIGXFSZ') reject(new HttpException('Conversion output too large', 413));
         else if (failure) reject(failure);
         else if (code !== 0) {
           // Some writers handle EFBIG and exit instead of being terminated by SIGXFSZ.
           void fs.stat(output).then(
             (info) => {
               reject(
-                new UnprocessableEntityException(
-                  info.size >= maxBytes
-                    ? 'Conversion output too large'
-                    : 'Geometry conversion failed'
-                )
+                info.size >= maxBytes
+                  ? new HttpException('Conversion output too large', 413)
+                  : new UnprocessableEntityException('Geometry conversion failed')
               );
             },
             () => reject(new UnprocessableEntityException('Geometry conversion failed'))

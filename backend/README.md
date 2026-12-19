@@ -26,7 +26,7 @@ cd backend
 cp .env.sample .env
 ```
 
-Required settings are `DATABASE_URL`, `PUBLIC_BASE_URL`, and `FRONTEND_ORIGIN`.
+Required settings are `DATABASE_URL`, `PUBLIC_BASE_URL`, `FRONTEND_ORIGIN`, and `ARCHIVE_ROOT`.
 The two public URLs must be HTTP(S) origins without paths. `STORAGE_ROOT` defaults
 to `./storage`; `PORT` defaults to 3000. Startup validates configuration through
 @nestjs/config. The old per-directory settings are replaced by STORAGE_ROOT.
@@ -120,11 +120,21 @@ Conversion limits default to two concurrent gcv processes, twenty queued runs,
 five output formats per request, and a five-minute overall request deadline.
 Configure `GCV_CONCURRENCY`, `GCV_MAX_QUEUE`, and `CONVERSION_REQUEST_TIMEOUT_MS`.
 A full queue returns 503. Disconnects cancel queued work and kill running gcv.
+Workspace deletion waits for processing and ZIP writers to finish stopping.
 Before accepting multipart data, the backend checks free space with statfs and
 returns 507 below `MIN_FREE_DISK_MB` (default 256). Conversion outputs are capped
 at `MAX_CONVERSION_OUTPUT_MB` (default 100) and ZIPs at `MAX_CONVERSION_ZIP_MB`
 (default 250). prlimit enforces the per-file size limit at the OS level. Outputs are also monitored while gcv runs and checked again on exit.
-ZIP output is limited during streaming. Exceeding either size limit returns 413.
+Capacity checks reserve the minimum free space, each remaining conversion output,
+and ZIP capacity for multiple formats. Space is checked again when queued work
+starts and before ZIP creation. ZIP output is limited during streaming.
+Exceeding either size limit returns 413.
+
+When running outside Docker, install BRL-CAD's `gcv` and Linux `prlimit`
+(from `util-linux`) on PATH. The runner uses `prlimit` to enforce output size limits.
+
+Historical Cloudinary records are excluded from local archive processing based on
+their original file URL. Their rows remain available for a separate migration decision.
 
 ## API
 
