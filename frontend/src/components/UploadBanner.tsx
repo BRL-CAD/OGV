@@ -31,9 +31,6 @@ export const UploadBanner = ({ fileInformation }: Props) => {
       setError('');
       try {
         const url = process.env.NEXT_PUBLIC_UPLOAD_URL;
-        const ipResponse = await fetch('https://api.ipify.org?format=json');
-        const ipData = await ipResponse.json();
-        const userIP: string = ipData.ip;
         const formData = new FormData();
         if (fileInformation.file) {
           formData.append('file', fileInformation.file);
@@ -48,7 +45,6 @@ export const UploadBanner = ({ fileInformation }: Props) => {
         formData.append('category', fileInformation.category);
         formData.append('license', fileInformation.license);
         formData.append('expiresIn', fileInformation.expiresIn.toString());
-        formData.append('userIP', userIP);
         if (url) {
           const response = await fetch(url, {
             method: 'POST',

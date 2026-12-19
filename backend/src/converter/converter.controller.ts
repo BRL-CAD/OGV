@@ -1,82 +1,52 @@
-import { Controller, Post, UseInterceptors, UploadedFile, Body, Res } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Post,
+  Req,
+  Res,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+  ValidationPipe,
+} from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ConverterService } from './converter.service';
-import { multerConfig } from './config/multer.config';
-import { ConversionRequestDto } from './dto';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import { Response } from 'express';
-import * as fs from 'fs';
-import * as path from 'path';
+import { ConverterService } from './converter.service';
+import { ConversionRequestDto } from './dto';
+import { stagedMulterOptions } from '../storage/multer.config';
+import { WorkspaceInterceptor, WorkspaceRequest } from '../storage/workspace.interceptor';
 
 @Controller('converter')
 export class ConverterController {
   constructor(private readonly converterService: ConverterService) {}
 
   @Post('upload')
-  @UseInterceptors(FileInterceptor('file', multerConfig))
+  @UseGuards(ThrottlerGuard)
+  @UseInterceptors(WorkspaceInterceptor, FileInterceptor('file', stagedMulterOptions(false)))
   async uploadFile(
-    @UploadedFile() file: Express.Multer.File,
-    @Body() body: ConversionRequestDto,
-    @Res() res: Response
-  ): Promise<void> {
-    try {
-      let outputFormats: string[];
-      if (!body.outputFormat) {
-        res.status(400).json({ message: 'outputFormat is required' });
-        return;
-      }
-
-      if (typeof body.outputFormat === 'string') {
-        try {
-          const parsed = JSON.parse(body.outputFormat) as string[];
-          if (Array.isArray(parsed) && parsed.every((f) => typeof f === 'string')) {
-            outputFormats = parsed.map((format) => format.toLowerCase());
-          } else {
-            outputFormats = [body.outputFormat.toLowerCase()];
-          }
-        } catch {
-          outputFormats = [body.outputFormat.toLowerCase()];
-        }
-      } else if (Array.isArray(body.outputFormat)) {
-        outputFormats = body.outputFormat.map((format) => format.toLowerCase());
-      } else {
-        res.status(400).json({ message: 'outputFormat must be a string or array' });
-        return;
-      }
-
-      const result = await this.converterService.convertToMultipleFormats(file, outputFormats);
-      try {
-        fs.unlinkSync(file.path);
-      } catch (err) {
-        console.error('Failed to delete input file:', err);
-      }
-
-      if (!result.success) {
-        res.status(500).json({ message: result.error || 'Conversion failed' });
-        return;
-      }
-
-      if (result.filePath) {
-        const filename = path.basename(result.filePath);
-        res.download(result.filePath, filename, (err) => {
-          if (err) {
-            console.error('Download error:', err);
-            res.status(500).send('Failed to send converted file.');
-          } else {
-            try {
-              if (result.filePath) {
-                fs.unlinkSync(result.filePath);
-              }
-            } catch (deleteErr) {
-              console.error('Failed to delete converted file:', deleteErr);
-            }
-          }
-        });
-      } else {
-        res.status(500).json({ message: 'No output file path returned' });
-      }
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Unexpected error';
-      res.status(500).json({ message });
-    }
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @Body(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }))
+    body: ConversionRequestDto,
+    @Req() request: WorkspaceRequest,
+    @Res() response: Response
+  ) {
+    if (!file) throw new BadRequestException('A model file is required');
+    request.workspaceProcessing = true;
+    const result = await this.converterService.convertToMultipleFormats(
+      file,
+      body.outputFormat,
+      request.workspace.path,
+      request.conversion
+    );
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    // Keep the workspace alive until streaming ends, including interrupted downloads.
+    await new Promise<void>((resolve, reject) => {
+      response.download(result.filePath, result.filename, (error) => {
+        if (error && !response.headersSent && !response.destroyed) reject(error);
+        else resolve();
+      });
+    });
   }
 }

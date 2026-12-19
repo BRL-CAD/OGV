@@ -7,7 +7,7 @@ This is the backend service for the Online Geometry Viewer (OGV) project. It han
   - [Environment variables](#environment-variables)
   - [Database (Prisma + Postgres)](#database-prisma--postgres)
   - [Run the backend](#run-the-backend)
-- [API Endpoints](#api-endpoints)
+- [API](#api)
 - [Development Rules & Guidelines](#development-rules--guidelines)
 - [Project setup (existing)](#project-setup)
 - [Compile and run the project](#compile-and-run-the-project)
@@ -26,27 +26,10 @@ cd backend
 cp .env.sample .env
 ```
 
-At minimum, set:
-
-- `DATABASE_URL`
-- `CLOUDINARY_CLOUD_NAME`
-- `CLOUDINARY_API_KEY`
-- `CLOUDINARY_API_SECRET`
-
-Sample `.env` keys (from `.env.sample`):
-- `DATABASE_URL` - Postgres connection string
-- `CLOUDINARY_CLOUD_NAME` - Cloudinary account name
-- `CLOUDINARY_API_KEY` - Cloudinary API key
-- `CLOUDINARY_API_SECRET` - Cloudinary API secret
-- `UPLOAD_BASE_PATH` - Base storage directory for uploads
-- `UPLOAD_API_PATH` - Public API path for uploaded files
-- `RAW_FILES_PATH` - Local path for raw uploaded files
-- `CONVERTED_TO_OBJ_PATH` - Local path for converted OBJ files
-- `THUMBNAIL_PATH` - Local path for generated thumbnails
-- `CONVERSION_API_PATH` - Public API path for converted files
-- `CONVERTER_INPUT_PATH` - Local path used as converter input
-- `CONVERTER_OUTPUT_PATH` - Local path used as converter output
-- `TEMP_FILES_PATH` - Local path for temporary files
+Required settings are `DATABASE_URL`, `PUBLIC_BASE_URL`, `FRONTEND_ORIGIN`, and `ARCHIVE_ROOT`.
+The two public URLs must be HTTP(S) origins without paths. `STORAGE_ROOT` defaults
+to `./storage`; `PORT` defaults to 3000. Startup validates configuration through
+@nestjs/config. The old per-directory settings are replaced by STORAGE_ROOT.
 
 ### Database (Prisma + Postgres)
 
@@ -54,7 +37,7 @@ With Postgres running and `DATABASE_URL` configured:
 
 ```bash
 cd backend
-npx prisma migrate dev
+npx prisma migrate deploy
 npx prisma generate
 ```
 
@@ -68,22 +51,148 @@ yarn start:dev
 > 📖 **For complete setup instructions, environment configuration, and database setup, see the [main README](../README.md)**
 
 ### Key Features:
-- **File Upload & Storage**: Handles 3D model file uploads with Cloudinary integration
+- **File Upload & Storage**: Stores models and WebP thumbnails in isolated directories on local disk
 - **Geometry Conversion**: Converts CAD files to web-compatible formats using BRL-CAD
 - **Database Management**: PostgreSQL database with Prisma ORM
 - **API Endpoints**: RESTful API for model management and conversion
-- **File Expiration**: Automatic cleanup of expired files
+- **File Expiration**: Blocks expired downloads and archives expired assets weekly
 
-## API Endpoints
+## Storage and lifecycle
 
-### Model Management
-- `GET /model/` - Get all uploaded models
-- `GET /model/:id` - Get specific model by ID
+```text
+storage/
+  tmp/<request-uuid>/       private inputs and processing outputs
+  models/<upload-uuid>/
+    original.<ext>
+    converted.obj
+    thumbnail.webp
+archive/                   separate ARCHIVE_ROOT mount
+  .ogv-archive             operator-provisioned mount marker
+  <upload-uuid>/           verified expired model assets
+  .incoming/               copies awaiting verification and publication
+  .receipts/               verification records for interrupted source deletion
+```
 
-### File Upload & Conversion
-- `POST /upload/model/` - Upload 3D model files
-- `POST /converter/upload` - Convert uploaded files
+The tmp and models directories must share a filesystem. ARCHIVE_ROOT must be outside STORAGE_ROOT and can reside on another disk or an NFS mount. A complete upload directory is
+published with one rename after creating its database row with status `processing`.
+After publication, a conditional database update changes the status to `active`
+and sets createdAt to the activation time so processing does not shorten the
+model's lifetime. Normal failures mark processing rows cleanup_pending, remove their files, then mark the rows failed. Failed rows are retained for statistics. If activation committed but its acknowledgement was lost, active files
+are preserved. Request completion or failure removes its temp workspace.
+Thumbnails are decoded and
+re-encoded to WebP, at most 1024 by 1024 pixels. Model format validation uses the
+extension allowlist, without MIME validation. Each uploaded file is limited to
+20 MiB; upload and conversion endpoints allow 100 requests per 10 minutes per IP.
 
+URL columns contain `/files/<id>/<kind>` routes. API responses prepend
+PUBLIC_BASE_URL. File paths are built by the server, never from database URLs
+or original user filenames. Range and HEAD requests are supported. File
+responses use `nosniff` and `private, no-store`; originals are attachments.
+
+File serving and model lookup return 410 for expired or archived models, including elapsed active timestamps, and 404 for missing rows. The hourly expiration job changes status to `expired`. Every Sunday
+at 00:00 UTC, the weekly cleanup job moves folders for expired rows from models/
+to ARCHIVE_ROOT/ and marks processing rows older than one hour cleanup_pending before deleting their files and marking them failed.
+Conditional status updates prevent cleanup from claiming an upload that has
+already become active, and prevent activation after cleanup has claimed it.
+The same weekly job removes abandoned temp directories older than one hour,
+while retaining workspaces used by live requests. Database rows are retained.
+After a successful move, the row changes from `expired` to `archived` and is excluded
+from future weekly scans. If the database update fails after a move, the next run
+recognizes the existing archive and retries the update. Rows without any published
+or archived folder become `failed`. Archive failures are retried on a later weekly run. Archived assets remain on disk
+and cannot be downloaded through the API. Repeated runs leave existing archives intact.
+A database outage prevents model archiving, while temporary workspace cleanup can still run.
+Back up PostgreSQL together with active storage and ARCHIVE_ROOT.
+
+Provision the archive mount and create its `.ogv-archive` marker before enabling
+archiving. The application checks this marker and never creates it automatically.
+For example, after mounting the archive disk, run `touch /mnt/ogv-archive/.ogv-archive`
+and set `ARCHIVE_ROOT=/mnt/ogv-archive`. The database stores relative API paths and requires no changes
+when the archive mount location changes. Migrate existing archived folders and
+verification receipts together when relocating the archive.
+
+Archiving copies into `.incoming/`, compares file names, counts, sizes, and SHA-256
+checksums, then publishes with a rename within the archive filesystem. It verifies
+the published archive before deleting the source and marking the row archived.
+Verification receipts allow a retry to finish interrupted source deletion.
+
+Conversion limits default to two concurrent gcv processes, twenty queued runs,
+five output formats per request, and a five-minute overall request deadline.
+Configure `GCV_CONCURRENCY`, `GCV_MAX_QUEUE`, and `CONVERSION_REQUEST_TIMEOUT_MS`.
+A full queue returns 503. Disconnects cancel queued work and kill running gcv.
+Workspace deletion waits for processing and ZIP writers to finish stopping.
+Before accepting multipart data, the backend checks free space with statfs and
+returns 507 below `MIN_FREE_DISK_MB` (default 256). Conversion outputs are capped
+at `MAX_CONVERSION_OUTPUT_MB` (default 100) and ZIPs at `MAX_CONVERSION_ZIP_MB`
+(default 250). prlimit enforces the per-file size limit at the OS level. Outputs are also monitored while gcv runs and checked again on exit.
+Capacity checks reserve the minimum free space, each remaining conversion output,
+and ZIP capacity for multiple formats. Space is checked again when queued work
+starts and before ZIP creation. ZIP output is limited during streaming.
+Exceeding either size limit returns 413.
+
+When running outside Docker, install BRL-CAD's `gcv` and Linux `prlimit`
+(from `util-linux`) on PATH. The runner uses `prlimit` to enforce output size limits.
+
+Historical Cloudinary records are excluded from local archive processing based on
+their original file URL. Their rows remain available for a separate migration decision.
+
+## API
+
+- `GET /` — API identifier.
+- `POST /upload/model` — multipart `file`, `thumbnailImage`, `title`, `description`,
+  `category`, `license`, `expiresIn`. The server reads the IP from the request.
+  `expiresIn` accepts a positive integer duration in hours.
+- `POST /converter/upload` — multipart `file` and `outputFormat`; accepts a single
+  format or a JSON array. Returns a file or ZIP. The request workspace remains
+  until the download finishes, including interrupted downloads.
+- `GET /model` — active local models, newest first, with absolute asset URLs.
+- `GET /model/:id` — active local model or 404.
+- `GET /files/:uploadId/:kind` — `original`, `converted`, or `thumbnail`; access
+  requires an active, unexpired local model.
+
+The manual expiration endpoints have been removed. Invalid UUIDs and file kinds
+return 400; unavailable assets return 404. Body validation rejects unknown fields.
+
+## Database baseline
+
+The baseline migration creates the existing UploadModel schema without changing
+its columns. For a new database, run `yarn prisma migrate deploy`. For a database
+which already has this table and matches schema.prisma, first back it up, then mark
+the baseline as applied instead of running CREATE TABLE again:
+
+```sh
+yarn prisma migrate resolve --applied 20261205000000_baseline
+yarn prisma migrate deploy
+```
+
+## Deployment
+
+`STORAGE_ROOT` (`/data/storage` in Docker) must be mounted on a persistent volume.
+Uploads stored in the container filesystem are lost when the container is replaced
+during a rebuild or redeploy. Keep the storage directory private and serve downloads
+through the API.
+
+## Verification
+
+```sh
+yarn build
+yarn test --runInBand
+yarn test:e2e --runInBand
+```
+
+HTTP tests open temporary localhost ports and use temporary storage roots, real
+Sharp image processing, and the installed gcv binary. Fault-injection tests use a
+mocked database. To run the PostgreSQL suite, point `TEST_DATABASE_URL` at a
+running PostgreSQL test database and run from `backend/`:
+
+```sh
+TEST_DATABASE_URL=postgresql://ogv_test:ogv_test@localhost:55434/ogv_test yarn test:e2e --runInBand
+```
+
+The PostgreSQL suite skips unless TEST_DATABASE_URL is explicitly set. It creates
+and drops only a randomly named test schema, applies the migration twice to verify
+idempotency, and tests real row creation and expiration. It never uses the configured
+application database implicitly.
 
 
 ## Development Rules & Guidelines
@@ -115,8 +224,8 @@ yarn start:dev
 
 ### File Handling:
 - **Upload Validation**: Validate file types and sizes
-- **Storage**: Use Cloudinary for file storage
-- **Cleanup**: Implement proper file cleanup for expired files
+- **Storage**: Use StorageProvider for file storage under STORAGE_ROOT
+- **Cleanup**: Clean request workspaces and archive expired or abandoned processing assets weekly
 - **Security**: Validate and sanitize uploaded files
 
 ### NestJS Development Guidelines:

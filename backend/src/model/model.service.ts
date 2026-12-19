@@ -1,64 +1,31 @@
-import { Injectable } from '@nestjs/common';
-import { PrismaService } from 'src/prisma/prisma.service';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { PrismaService } from '../prisma/prisma.service';
+import { isModelActive, rejectExpiredModel } from './model-access';
+import { modelResponse } from './model-response';
 
 @Injectable()
 export class ModelService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService
+  ) {}
+
   async getAllUploads() {
-    try {
-      const uploads = await this.prisma.getAllUploads();
-      const activeUploads = uploads.filter((upload) => upload.status === 'active');
-      return {
-        success: true,
-        data: activeUploads,
-        count: activeUploads.length,
-      };
-    } catch (error) {
-      console.error('Failed to get uploads from database:', error);
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to retrieve uploads',
-      };
-    }
-  }
-  async getUploadById(id: string) {
-    try {
-      const upload = await this.prisma.getUploadById(id);
-      if (upload && upload.status === 'active') {
-        return {
-          success: true,
-          data: upload,
-        };
-      }
-      if (!upload) {
-        return {
-          success: false,
-          error: 'Upload not found',
-        };
-      }
-    } catch (error) {
-      console.error('Failed to get upload by ID:', error);
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to retrieve upload',
-      };
-    }
+    const rows = await this.prisma.getAllUploads();
+    const data = rows
+      .filter((row) => isModelActive(row))
+      .map((row) => modelResponse(row, this.config.getOrThrow<string>('PUBLIC_BASE_URL')));
+    return { success: true, data, count: data.length };
   }
 
-  async getExpiredModels() {
-    try {
-      const expiredModels = await this.prisma.getExpiredModels();
-      return {
-        success: true,
-        data: expiredModels,
-        count: expiredModels.length,
-      };
-    } catch (error) {
-      console.error('Failed to get expired models:', error);
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to retrieve expired models',
-      };
-    }
+  async getUploadById(id: string) {
+    const row = await this.prisma.getUploadById(id);
+    if (row) rejectExpiredModel(row);
+    if (!row || !isModelActive(row)) throw new NotFoundException('Upload not found');
+    return {
+      success: true,
+      data: modelResponse(row, this.config.getOrThrow<string>('PUBLIC_BASE_URL')),
+    };
   }
 }
