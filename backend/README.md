@@ -29,9 +29,19 @@ cp .env.sample .env
 At minimum, set:
 
 - `DATABASE_URL`
+
+Optional (all-or-nothing — if any one is set, all three must be non-empty):
+
 - `CLOUDINARY_CLOUD_NAME`
 - `CLOUDINARY_API_KEY`
 - `CLOUDINARY_API_SECRET`
+
+Regenerate `.env.sample` after changing `src/config/env.validation.ts`:
+
+```bash
+cd backend
+yarn env:generate
+```
 
 Sample `.env` keys (from `.env.sample`):
 - `DATABASE_URL` - Postgres connection string

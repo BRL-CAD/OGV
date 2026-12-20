@@ -1,14 +1,16 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import * as dotenv from 'dotenv';
 import { plainToInstance } from 'class-transformer';
 import {
   IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
-  Matches,
   Max,
   Min,
+  ValidateIf,
+  registerDecorator,
   validateSync,
 } from 'class-validator';
 
@@ -21,100 +23,184 @@ export interface EnvVarDefinition {
   defaultValue?: string | number | boolean;
   description: string;
   example: string;
+  secret?: boolean;
+  group?: 'cloudinary';
+}
+
+export const DEFAULT_ENV_FILE_PATH = path.resolve(__dirname, '..', '..', '.env');
+
+function isValidPostgresUrl(value: unknown): boolean {
+  if (typeof value !== 'string' || value.length === 0) {
+    return false;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return false;
+  }
+
+  if (parsed.protocol !== 'postgres:' && parsed.protocol !== 'postgresql:') {
+    return false;
+  }
+
+  if (!parsed.hostname) {
+    return false;
+  }
+
+  let dbName: string;
+  try {
+    dbName = decodeURIComponent(parsed.pathname).replace(/^\/+/, '').trim();
+  } catch {
+    return false;
+  }
+
+  return dbName.length > 0;
+}
+
+function IsPostgresUrl() {
+  return (object: object, propertyName: string) => {
+    registerDecorator({
+      name: 'isPostgresUrl',
+      target: object.constructor,
+      propertyName,
+      validator: {
+        validate(value: unknown) {
+          return isValidPostgresUrl(value);
+        },
+        defaultMessage() {
+          return 'DATABASE_URL must be a valid postgres:// or postgresql:// URL with a host and database name';
+        },
+      },
+    });
+  };
+}
+
+function hasAnyCloudinaryValue(envObj: EnvironmentVariables): boolean {
+  return [
+    envObj.CLOUDINARY_CLOUD_NAME,
+    envObj.CLOUDINARY_API_KEY,
+    envObj.CLOUDINARY_API_SECRET,
+  ].some((value) => typeof value === 'string' && value.length > 0);
 }
 
 export class EnvironmentVariables {
   @IsString()
-  @IsNotEmpty({ message: 'DATABASE_URL must be a non-empty PostgreSQL URL' })
-  @Matches(/^postgres(ql)?:\/\//i, {
-    message: 'DATABASE_URL must start with postgres:// or postgresql://',
-  })
+  @IsNotEmpty({ message: 'DATABASE_URL is required' })
+  @IsPostgresUrl()
   DATABASE_URL!: string;
 
-  @IsString()
-  @IsNotEmpty({ message: 'CLOUDINARY_CLOUD_NAME is required' })
-  CLOUDINARY_CLOUD_NAME!: string;
+  @ValidateIf((obj: EnvironmentVariables) => hasAnyCloudinaryValue(obj))
+  @IsString({
+    message: 'CLOUDINARY_CLOUD_NAME is required when any CLOUDINARY_* variable is set',
+  })
+  @IsNotEmpty({
+    message: 'CLOUDINARY_CLOUD_NAME is required when any CLOUDINARY_* variable is set',
+  })
+  CLOUDINARY_CLOUD_NAME?: string;
 
-  @IsString()
-  @IsNotEmpty({ message: 'CLOUDINARY_API_KEY is required' })
-  CLOUDINARY_API_KEY!: string;
+  @ValidateIf((obj: EnvironmentVariables) => hasAnyCloudinaryValue(obj))
+  @IsString({
+    message: 'CLOUDINARY_API_KEY is required when any CLOUDINARY_* variable is set',
+  })
+  @IsNotEmpty({
+    message: 'CLOUDINARY_API_KEY is required when any CLOUDINARY_* variable is set',
+  })
+  CLOUDINARY_API_KEY?: string;
 
-  @IsString()
-  @IsNotEmpty({ message: 'CLOUDINARY_API_SECRET is required' })
-  CLOUDINARY_API_SECRET!: string;
+  @ValidateIf((obj: EnvironmentVariables) => hasAnyCloudinaryValue(obj))
+  @IsString({
+    message: 'CLOUDINARY_API_SECRET is required when any CLOUDINARY_* variable is set',
+  })
+  @IsNotEmpty({
+    message: 'CLOUDINARY_API_SECRET is required when any CLOUDINARY_* variable is set',
+  })
+  CLOUDINARY_API_SECRET?: string;
 
   @IsOptional()
   @IsInt({ message: 'PORT must be an integer' })
   @Min(1, { message: 'PORT must be between 1 and 65535' })
   @Max(65535, { message: 'PORT must be between 1 and 65535' })
-  PORT: number = 3000;
+  PORT!: number;
 
   @IsString()
   @IsNotEmpty()
-  UPLOAD_BASE_PATH: string = './uploads';
+  UPLOAD_BASE_PATH!: string;
 
   @IsString()
   @IsNotEmpty()
-  UPLOAD_API_PATH: string = './uploads/upload-api';
+  UPLOAD_API_PATH!: string;
 
   @IsString()
   @IsNotEmpty()
-  RAW_FILES_PATH: string = './uploads/upload-api/raw';
+  RAW_FILES_PATH!: string;
 
   @IsString()
   @IsNotEmpty()
-  CONVERTED_TO_OBJ_PATH: string = './uploads/upload-api/converted-to-obj';
+  CONVERTED_TO_OBJ_PATH!: string;
 
   @IsString()
   @IsNotEmpty()
-  THUMBNAIL_PATH: string = './uploads/upload-api/thumbnails';
+  THUMBNAIL_PATH!: string;
 
   @IsString()
   @IsNotEmpty()
-  CONVERSION_API_PATH: string = './uploads/conversion-api';
+  CONVERSION_API_PATH!: string;
 
   @IsString()
   @IsNotEmpty()
-  CONVERTER_INPUT_PATH: string = './uploads/conversion-api/inputs';
+  CONVERTER_INPUT_PATH!: string;
 
   @IsString()
   @IsNotEmpty()
-  CONVERTER_OUTPUT_PATH: string = './uploads/conversion-api/outputs';
+  CONVERTER_OUTPUT_PATH!: string;
 
   @IsString()
   @IsNotEmpty()
-  TEMP_FILES_PATH: string = './uploads/temp';
+  TEMP_FILES_PATH!: string;
 }
 
 export type ValidatedEnv = InstanceType<typeof EnvironmentVariables>;
 
+// Single source of truth for env variable metadata and default values.
 export const ENV_SCHEMA: readonly EnvVarDefinition[] = [
   {
     key: 'DATABASE_URL',
     type: 'string',
     required: true,
+    secret: true,
     description: 'PostgreSQL connection string used by Prisma',
     example: 'postgresql://your_db_user:your_secure_password@localhost:5434/your_db_name',
   },
   {
     key: 'CLOUDINARY_CLOUD_NAME',
     type: 'string',
-    required: true,
-    description: 'Cloudinary cloud name for media/model storage',
+    required: false,
+    secret: true,
+    group: 'cloudinary',
+    description:
+      'Cloudinary cloud name for media/model storage (all three CLOUDINARY_* vars must be set together if any is set)',
     example: 'your_cloudinary_cloud_name',
   },
   {
     key: 'CLOUDINARY_API_KEY',
     type: 'string',
-    required: true,
-    description: 'Cloudinary API key',
+    required: false,
+    secret: true,
+    group: 'cloudinary',
+    description:
+      'Cloudinary API key (all three CLOUDINARY_* vars must be set together if any is set)',
     example: 'your_cloudinary_api_key',
   },
   {
     key: 'CLOUDINARY_API_SECRET',
     type: 'string',
-    required: true,
-    description: 'Cloudinary API secret',
+    required: false,
+    secret: true,
+    group: 'cloudinary',
+    description:
+      'Cloudinary API secret (all three CLOUDINARY_* vars must be set together if any is set)',
     example: 'your_cloudinary_api_secret',
   },
   {
@@ -199,134 +285,76 @@ export const ENV_SCHEMA: readonly EnvVarDefinition[] = [
   },
 ];
 
-function coerceEnvValue(
+let cachedConfig: ValidatedEnv | null = null;
+
+function normalizeEnvValue(
   def: EnvVarDefinition,
   raw: unknown
 ): string | number | boolean | undefined {
-  if (raw === undefined || raw === null || raw === '') {
-    return def.defaultValue;
+  if (raw === undefined || raw === null) {
+    return def.required ? '' : def.defaultValue;
+  }
+
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) {
+      return def.required ? '' : def.defaultValue;
+    }
+
+    if (def.type === 'number') {
+      if (!/^-?\d+(\.\d+)?$/.test(trimmed)) {
+        return Number.NaN;
+      }
+      return Number(trimmed);
+    }
+
+    if (def.type === 'boolean') {
+      const lower = trimmed.toLowerCase();
+      if (lower === 'true' || lower === '1') {
+        return true;
+      }
+      if (lower === 'false' || lower === '0') {
+        return false;
+      }
+      return undefined;
+    }
+
+    return trimmed;
   }
 
   if (def.type === 'number') {
-    if (typeof raw === 'number') {
-      return raw;
-    }
-    const text = typeof raw === 'string' ? raw.trim() : '';
-    if (!/^-?\d+(\.\d+)?$/.test(text)) {
-      return Number.NaN;
-    }
-    return Number(text);
+    return typeof raw === 'number' ? raw : Number.NaN;
   }
 
   if (def.type === 'boolean') {
-    if (typeof raw === 'boolean') {
-      return raw;
-    }
-    const text = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-    if (text === 'true' || text === '1') {
-      return true;
-    }
-    if (text === 'false' || text === '0') {
-      return false;
-    }
-    return raw as boolean;
+    return typeof raw === 'boolean' ? raw : undefined;
   }
 
-  return typeof raw === 'string' ? raw.trim() : JSON.stringify(raw);
-}
-
-export function parseEnvValue(rawValue: string): string {
-  const trimmed = rawValue.trim();
-  if (trimmed.length >= 2 && trimmed.startsWith('"')) {
-    let result = '';
-    for (let i = 1; i < trimmed.length; i++) {
-      const ch = trimmed[i];
-      if (ch === '\\' && i + 1 < trimmed.length) {
-        const next = trimmed[++i];
-        if (next === 'n') result += '\n';
-        else if (next === 'r') result += '\r';
-        else if (next === 't') result += '\t';
-        else result += next;
-      } else if (ch === '"') {
-        return result;
-      } else {
-        result += ch;
-      }
-    }
-  }
-
-  if (trimmed.length >= 2 && trimmed.startsWith("'")) {
-    const closingIdx = trimmed.indexOf("'", 1);
-    if (closingIdx !== -1) {
-      return trimmed.slice(1, closingIdx);
-    }
-  }
-
-  return trimmed.replace(/\s+#.*$/, '').trim();
-}
-
-export function parseEnvContent(content: string): Record<string, string> {
-  const result: Record<string, string> = {};
-  const cleaned = content.replace(/^\uFEFF/, '');
-
-  for (const rawLine of cleaned.split(/\r?\n/)) {
-    const trimmed = rawLine.trim();
-    if (!trimmed || trimmed.startsWith('#')) {
-      continue;
-    }
-
-    const line = trimmed.startsWith('export ') ? trimmed.slice(7).trimStart() : trimmed;
-    const eqIndex = line.indexOf('=');
-    if (eqIndex <= 0) {
-      continue;
-    }
-
-    const key = line.slice(0, eqIndex).trim();
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
-      continue;
-    }
-
-    result[key] = parseEnvValue(line.slice(eqIndex + 1));
-  }
-
-  return result;
+  return typeof raw === 'object' ? JSON.stringify(raw) : undefined;
 }
 
 export function loadEnvFile(
-  envFilePath?: string,
+  envFilePath: string = DEFAULT_ENV_FILE_PATH,
   targetEnv: Record<string, string | undefined> = process.env
 ): string | undefined {
-  const candidates = envFilePath
-    ? [path.resolve(envFilePath)]
-    : Array.from(
-        new Set([
-          path.resolve(process.cwd(), '.env'),
-          path.resolve(__dirname, '..', '..', '.env'),
-          path.resolve(__dirname, '..', '..', '..', '.env'),
-        ])
-      );
-
-  for (const candidate of candidates) {
-    if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) {
-      continue;
-    }
-
-    const parsed = parseEnvContent(fs.readFileSync(candidate, 'utf8'));
-    for (const [key, value] of Object.entries(parsed)) {
-      if (targetEnv[key] === undefined) {
-        targetEnv[key] = value;
-      }
-    }
-    return candidate;
+  const resolvedPath = path.resolve(envFilePath);
+  if (!fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isFile()) {
+    return undefined;
   }
 
-  return undefined;
+  const parsed = dotenv.parse(fs.readFileSync(resolvedPath, 'utf8'));
+  for (const [key, value] of Object.entries(parsed)) {
+    if (targetEnv[key] === undefined) {
+      targetEnv[key] = value;
+    }
+  }
+  return resolvedPath;
 }
 
 export function validateEnv(rawEnv: Record<string, unknown> = process.env): ValidatedEnv {
   const normalized: Record<string, unknown> = {};
   for (const def of ENV_SCHEMA) {
-    normalized[def.key] = coerceEnvValue(def, rawEnv[def.key]);
+    normalized[def.key] = normalizeEnvValue(def, rawEnv[def.key]);
   }
 
   const instance = plainToInstance(EnvironmentVariables, normalized);
@@ -336,6 +364,7 @@ export function validateEnv(rawEnv: Record<string, unknown> = process.env): Vali
   });
 
   if (errors.length > 0) {
+    // Only emit property names and static constraint messages so secret values never leak.
     const details = errors
       .map((err) => {
         const constraints = err.constraints
@@ -352,27 +381,38 @@ export function validateEnv(rawEnv: Record<string, unknown> = process.env): Vali
   return instance;
 }
 
-export function getRequiredEnv(
-  key: keyof ValidatedEnv,
-  rawEnv: Record<string, unknown> = process.env
-): string {
-  const value = rawEnv[key];
-  if (typeof value !== 'string' || value.trim().length === 0) {
-    throw new Error(
-      `Missing required environment variable: ${String(key)}. Check your .env file against .env.sample.`
-    );
+export function getConfig(): ValidatedEnv {
+  if (!cachedConfig) {
+    cachedConfig = validateEnv(process.env);
   }
-  return value.trim();
+  return cachedConfig;
+}
+
+export function resetConfigForTests(): void {
+  cachedConfig = null;
 }
 
 export function generateEnvSample(): string {
-  const lines = ['# Auto-generated from backend/src/config/env.validation.ts', ''];
+  const lines = [
+    '# Auto-generated from backend/src/config/env.validation.ts via `yarn env:generate`',
+    '',
+  ];
   for (const def of ENV_SCHEMA) {
-    const requirement = def.required
-      ? 'Required'
-      : `Optional (default: ${String(def.defaultValue)})`;
+    let requirement: string;
+    if (def.required) {
+      requirement = 'Required';
+    } else if (def.group === 'cloudinary') {
+      requirement = 'Optional (all-or-nothing with CLOUDINARY_* vars)';
+    } else {
+      requirement = `Optional (default: ${String(def.defaultValue)})`;
+    }
     lines.push(`# ${def.description} [${def.type}, ${requirement}]`);
-    lines.push(`${def.key}="${def.example}"`);
+    if (def.secret) {
+      lines.push(`# Example: ${def.example}`);
+      lines.push(`${def.key}=""`);
+    } else {
+      lines.push(`${def.key}="${def.example}"`);
+    }
   }
   return `${lines.join('\n')}\n`;
 }
@@ -384,8 +424,9 @@ export function generateEnvMarkdown(): string {
   ];
   for (const def of ENV_SCHEMA) {
     const defVal = def.defaultValue !== undefined ? `\`${String(def.defaultValue)}\`` : '-';
+    const reqLabel = def.required ? 'Yes' : def.group === 'cloudinary' ? 'All-or-nothing' : 'No';
     rows.push(
-      `| \`${def.key}\` | \`${def.type}\` | ${def.required ? 'Yes' : 'No'} | ${defVal} | ${def.description} |`
+      `| \`${def.key}\` | \`${def.type}\` | ${reqLabel} | ${defVal} | ${def.description} |`
     );
   }
   return `${rows.join('\n')}\n`;

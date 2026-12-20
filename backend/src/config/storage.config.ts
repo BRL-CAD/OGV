@@ -1,42 +1,37 @@
-import { env } from 'process';
-
-function resolvePathEnv(key: string, defaultPath: string): string {
-  const value = env[key];
-  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : defaultPath;
-}
+import { getConfig } from './env.validation';
 
 export const StorageConfig = {
   get UPLOAD_BASE_PATH(): string {
-    return resolvePathEnv('UPLOAD_BASE_PATH', './uploads');
+    return getConfig().UPLOAD_BASE_PATH;
   },
 
   // Upload API paths
   get UPLOAD_API_PATH(): string {
-    return resolvePathEnv('UPLOAD_API_PATH', './uploads/upload-api');
+    return getConfig().UPLOAD_API_PATH;
   },
   get RAW_FILES_PATH(): string {
-    return resolvePathEnv('RAW_FILES_PATH', './uploads/upload-api/raw');
+    return getConfig().RAW_FILES_PATH;
   },
   get CONVERTED_TO_OBJ_PATH(): string {
-    return resolvePathEnv('CONVERTED_TO_OBJ_PATH', './uploads/upload-api/converted-to-obj');
+    return getConfig().CONVERTED_TO_OBJ_PATH;
   },
   get THUMBNAIL_PATH(): string {
-    return resolvePathEnv('THUMBNAIL_PATH', './uploads/upload-api/thumbnails');
+    return getConfig().THUMBNAIL_PATH;
   },
 
   // Conversion API paths
   get CONVERSION_API_PATH(): string {
-    return resolvePathEnv('CONVERSION_API_PATH', './uploads/conversion-api');
+    return getConfig().CONVERSION_API_PATH;
   },
   get CONVERTER_INPUT_PATH(): string {
-    return resolvePathEnv('CONVERTER_INPUT_PATH', './uploads/conversion-api/inputs');
+    return getConfig().CONVERTER_INPUT_PATH;
   },
   get CONVERTER_OUTPUT_PATH(): string {
-    return resolvePathEnv('CONVERTER_OUTPUT_PATH', './uploads/conversion-api/outputs');
+    return getConfig().CONVERTER_OUTPUT_PATH;
   },
 
   // Temp files path
   get TEMP_FILES_PATH(): string {
-    return resolvePathEnv('TEMP_FILES_PATH', './uploads/temp');
+    return getConfig().TEMP_FILES_PATH;
   },
 };
