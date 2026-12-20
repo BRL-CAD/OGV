@@ -146,6 +146,28 @@ describe('Upload pipeline HTTP', () => {
     const id = (response.body as { uploadId: string }).uploadId;
     expect(rows.get(id)!.expiresIn).toBe(1);
   });
+  it.each([
+    { license: 'unknown', expiresIn: '2' },
+    { license: 'mit', expiresIn: '25' },
+    ...['0', '-1', '1.5', 'abc'].map((expiresIn) => ({ license: 'mit', expiresIn })),
+  ])(
+    'rejects $license expiry $expiresIn with 400 and creates no row',
+    async ({ license, expiresIn }) => {
+      const count = rows.size;
+      const response = await request(app.getHttpServer())
+        .post('/upload/model')
+        .field('title', 'Invalid expiry')
+        .field('description', 'Test geometry')
+        .field('category', 'engineering')
+        .field('license', license)
+        .field('expiresIn', expiresIn)
+        .attach('file', model, 'part.obj')
+        .attach('thumbnailImage', image, 'thumbnail.png')
+        .expect(400);
+      if (license === 'unknown') expect(response.body.message).toContain('at most 1 hour');
+      expect(rows.size).toBe(count);
+    }
+  );
   it('cleans staged files after DTO rejection, missing thumbnail, fake image and model size rejection', async () => {
     await upload().field('userIP', 'forged').expect(400);
     await request(app.getHttpServer())

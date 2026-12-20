@@ -141,9 +141,11 @@ their original file URL. Their rows remain available for a separate migration de
 - `GET /` — API identifier.
 - `POST /upload/model` — multipart `file`, `thumbnailImage`, `title`, `description`,
   `category`, `license`, `expiresIn`. The server reads the IP from the request.
-  `expiresIn` optionally accepts a positive integer duration in hours (up to 2147483647).
-  When omitted, the backend uses the policy in src/config/expiry-policy.ts:
-  1 hour for an unknown license and 24 hours for other supported licenses.
+  `expiresIn` optionally accepts a positive integer duration in hours. The backend
+  enforces the policy in `src/config/expiry-policy.ts`. License `unknown` has a
+  default and maximum of 1 hour. Every other supported license has a default and
+  maximum of 24 hours. Omitted expiry uses the license default. Values above the
+  license maximum or invalid durations return 400.
 - `POST /converter/upload` — multipart `file` and `outputFormat`; accepts a single
   format or a JSON array. Returns a file or ZIP. The request workspace remains
   until the download finishes, including interrupted downloads.
@@ -349,10 +351,11 @@ export class CreateModelDto {
   @IsIn(['active', 'inactive'])
   status: string;
 
+  @IsOptional()
+  @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(365)
-  expiresIn: number;
+  expiresIn?: number;
 }
 ```
 

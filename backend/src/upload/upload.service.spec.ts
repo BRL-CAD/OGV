@@ -132,6 +132,61 @@ describe('UploadService', () => {
     body.expiresIn = 0;
     expect(await validate(body)).not.toHaveLength(0);
   });
+  it.each([
+    { license: 'unknown', requested: undefined, expected: 1 },
+    { license: 'mit', requested: undefined, expected: 24 },
+    { license: 'mit', requested: 12, expected: 12 },
+  ])(
+    'resolves expiry for $license with $requested hours',
+    async ({ license, requested, expected }) => {
+      const request = await inputs();
+      const body = plainToInstance(UploadRequestDto, {
+        ...uploadBody,
+        license,
+        expiresIn: requested,
+      });
+      expect(await validate(body)).toHaveLength(0);
+      await service.upload(
+        request.file,
+        request.thumbnail,
+        body,
+        '127.0.0.1',
+        request.workspace.path
+      );
+      expect(create.mock.calls[0][0].expiresIn).toBe(expected);
+    }
+  );
+  it.each([
+    {
+      license: 'unknown',
+      expiresIn: 2,
+      message: "Uploads with license 'unknown' can expire after at most 1 hour",
+    },
+    { license: 'mit', expiresIn: 25, message: 'Uploads can expire after at most 24 hours' },
+    { license: 'unrecognized', expiresIn: 1, message: 'Unsupported license' },
+  ])(
+    'rejects invalid expiry policy for $license before registration',
+    async ({ license, expiresIn, message }) => {
+      const request = await inputs();
+      await expect(
+        service.upload(
+          request.file,
+          request.thumbnail,
+          { ...uploadBody, license, expiresIn },
+          '127.0.0.1',
+          request.workspace.path
+        )
+      ).rejects.toMatchObject({ status: 400, message });
+      expect(create).not.toHaveBeenCalled();
+    }
+  );
+  it.each([0, -1, 1.5, 'abc'])(
+    'rejects invalid duration %s during validation',
+    async (expiresIn) => {
+      const body = plainToInstance(UploadRequestDto, { ...uploadBody, expiresIn });
+      expect((await validate(body)).some((error) => error.property === 'expiresIn')).toBe(true);
+    }
+  );
   it('does not publish files when processing registration fails', async () => {
     const existing = await inputs();
     const first = await service.upload(

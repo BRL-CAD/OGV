@@ -17,7 +17,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { STORAGE_PROVIDER, StorageProvider } from '../storage/storage-provider';
 import { InputFormats } from '../constants';
 import { modelResponse } from '../model/model-response';
-import { LICENSE_EXPIRY_POLICY } from '../config/expiry-policy';
+import { resolveExpiresIn } from '../config/expiry-policy';
 
 @Injectable()
 export class UploadService {
@@ -37,6 +37,13 @@ export class UploadService {
     workspace: string,
     context?: ConversionContext
   ) {
+    let expiresIn: number;
+    try {
+      expiresIn = resolveExpiresIn(body.license, body.expiresIn);
+    } catch (error) {
+      if (error instanceof RangeError) throw new BadRequestException(error.message);
+      throw error;
+    }
     const id = randomUUID();
     const key = `models/${id}`;
     const extension = file.originalname.split('.').pop()?.toLowerCase() ?? '';
@@ -48,9 +55,7 @@ export class UploadService {
       await this.prisma.createUpload({
         id,
         ...body,
-        expiresIn: body.expiresIn ?? (body.license === 'unknown'
-          ? LICENSE_EXPIRY_POLICY.unknownLicenseHours
-          : LICENSE_EXPIRY_POLICY.defaultLicenseHours),
+        expiresIn,
         thumbnailUrl: `/files/${id}/thumbnail`,
         originalFileName: file.originalname,
         originalFileUrl: `/files/${id}/original`,
