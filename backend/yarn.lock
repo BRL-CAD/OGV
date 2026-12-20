@@ -2754,6 +2754,11 @@ diff@^4.0.1:
   resolved "https://registry.npmjs.org/diff/-/diff-4.0.2.tgz"
   integrity sha512-58lmxKSA4BNyLz+HHMUzlOEpg09FV+ev6ZMe3vJihgdxzgcwZ8VoEEPmALCZG9LmqfVoNMMKpttIYTVG6uDY7A==
 
+dotenv@^18.0.10:
+  version "18.0.10"
+  resolved "https://registry.yarnpkg.com/dotenv/-/dotenv-18.0.10.tgz#4171e67ba539a3d1513d7cbc51b8124e60714d28"
+  integrity sha512-89FAA1xchzK2mxVWdr5F/0rldwiueXs6zJM86rO66EzekR1iBdiXRthyG+m5GvkJaFH3C2LESzamTkgndmLT2A==
+
 dunder-proto@^1.0.1:
   version "1.0.1"
   resolved "https://registry.npmjs.org/dunder-proto/-/dunder-proto-1.0.1.tgz"
@@ -4627,9 +4632,9 @@ object-inspect@^1.13.3:
   resolved "https://registry.npmjs.org/object-inspect/-/object-inspect-1.13.4.tgz"
   integrity sha512-W67iLl4J2EXEGTbfeHCffrjDfitvLANg0UlX3wFUUSTx92KXRFegMHUVgSqE+wvhAbi4WqjGg9czysTV2Epbew==
 
-"ogv-conversation-package@git+https://github.com/simarjot0032/gcv-conversion-module.git#729e857a160e5a828e4ba06d1477c2abfd74467f":
+"ogv-conversation-package@git+https://github.com/BRL-CAD/ogv-conversion-module.git#729e857a160e5a828e4ba06d1477c2abfd74467f":
   version "1.0.0"
-  resolved "git+https://github.com/simarjot0032/gcv-conversion-module.git#729e857a160e5a828e4ba06d1477c2abfd74467f"
+  resolved "git+https://github.com/BRL-CAD/ogv-conversion-module.git#729e857a160e5a828e4ba06d1477c2abfd74467f"
   dependencies:
     archiver "^7.0.1"
 

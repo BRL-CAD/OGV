@@ -4,7 +4,9 @@ import { StorageConfig } from 'src/config/storage.config';
 
 export const multerConfig = {
   storage: diskStorage({
-    destination: StorageConfig.CONVERTER_INPUT_PATH,
+    destination: (req, file, callback) => {
+      callback(null, StorageConfig.CONVERTER_INPUT_PATH);
+    },
     filename: (req, file, callback) => {
       const filename = `${file.originalname}`;
       callback(null, filename);
