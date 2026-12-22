@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { STORAGE_PROVIDER, StorageProvider } from './storage-provider';
@@ -8,7 +8,7 @@ import { STORAGE_PROVIDER, StorageProvider } from './storage-provider';
 export const PROCESSING_STALE_MS = 60 * 60 * 1000;
 
 @Injectable()
-export class StorageCleanupService {
+export class StorageCleanupService implements OnApplicationBootstrap {
   private readonly logger = new Logger(StorageCleanupService.name);
   private running = false;
 
@@ -16,6 +16,19 @@ export class StorageCleanupService {
     private readonly prisma: PrismaService,
     @Inject(STORAGE_PROVIDER) private readonly storage: StorageProvider
   ) {}
+
+  async onApplicationBootstrap() {
+    await this.sweepTemporaryWorkspaces();
+  }
+
+  @Cron(CronExpression.EVERY_HOUR, { timeZone: 'UTC' })
+  async sweepTemporaryWorkspaces() {
+    try {
+      await this.storage.sweepWorkspaces(new Date(Date.now() - PROCESSING_STALE_MS));
+    } catch (error) {
+      this.logger.error('Temporary workspace cleanup failed', error);
+    }
+  }
 
   @Cron(CronExpression.EVERY_WEEK, { timeZone: 'UTC' })
   async cleanup() {

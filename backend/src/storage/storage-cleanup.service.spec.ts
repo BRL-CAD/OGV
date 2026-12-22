@@ -1,3 +1,5 @@
+import { Logger } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
@@ -62,6 +64,55 @@ describe('Weekly storage cleanup', () => {
       storage
     );
   });
+  it('sweeps once at startup with the one-hour cutoff', async () => {
+    const now = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+    const sweep = jest.spyOn(storage, 'sweepWorkspaces').mockResolvedValue(0);
+    try {
+      const module = await Test.createTestingModule({
+        providers: [{ provide: StorageCleanupService, useValue: service }],
+      }).compile();
+      const app = module.createNestApplication();
+      try {
+        await app.init();
+        await app.init();
+      } finally {
+        await app.close();
+      }
+      expect(sweep).toHaveBeenCalledTimes(1);
+      expect(sweep).toHaveBeenCalledWith(new Date(now - PROCESSING_STALE_MS));
+    } finally {
+      clock.mockRestore();
+      sweep.mockRestore();
+    }
+  });
+  it('sweeps hourly using the same cutoff', async () => {
+    const now = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+    const sweep = jest.spyOn(storage, 'sweepWorkspaces').mockResolvedValue(0);
+    try {
+      await service.sweepTemporaryWorkspaces();
+      expect(sweep).toHaveBeenCalledWith(new Date(now - PROCESSING_STALE_MS));
+    } finally {
+      clock.mockRestore();
+      sweep.mockRestore();
+    }
+  });
+  it.each(['onApplicationBootstrap', 'sweepTemporaryWorkspaces'] as const)(
+    'logs sweep failures from %s without throwing',
+    async (method) => {
+      const error = new Error('Unavailable disk');
+      const sweep = jest.spyOn(storage, 'sweepWorkspaces').mockRejectedValue(error);
+      const log = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      try {
+        await expect(service[method]()).resolves.toBeUndefined();
+        expect(log).toHaveBeenCalledWith('Temporary workspace cleanup failed', error);
+      } finally {
+        sweep.mockRestore();
+        log.mockRestore();
+      }
+    }
+  );
   afterEach(() => fs.rm(root, { recursive: true, force: true }));
   async function model(status: string, stale = false) {
     const row = {

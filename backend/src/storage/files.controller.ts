@@ -36,7 +36,7 @@ export class FilesController {
     @Param('kind', new ParseEnumPipe(FileKind)) kind: FileKind,
     @Res() response: Response
   ) {
-    // Never let an intermediary or browser reuse bytes after the access check expires.
+    // Error responses and model files must always pass a fresh access check.
     response.setHeader('Cache-Control', 'private, no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     const row = await this.prisma.getUploadById(id);
@@ -56,6 +56,15 @@ export class FilesController {
       await this.storage.pathFor(key);
     } catch {
       throw new NotFoundException('File not found');
+    }
+    if (kind === FileKind.Thumbnail) {
+      const remainingSeconds = Math.floor(
+        (row.createdAt.getTime() + row.expiresIn * 3_600_000 - Date.now()) / 1000
+      );
+      response.setHeader(
+        'Cache-Control',
+        `private, max-age=${Math.max(0, Math.min(300, remainingSeconds))}`
+      );
     }
     if (kind === FileKind.Original) response.attachment(row.originalFileName);
     response.type(

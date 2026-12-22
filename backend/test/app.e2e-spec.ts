@@ -133,6 +133,20 @@ describe('Upload pipeline HTTP', () => {
       await fs.readFile(path.join(root, 'models', ids[1], 'original.obj'))
     );
   });
+  it('rejects ICO thumbnails before creating a processing row', async () => {
+    const count = createUpload.mock.calls.length;
+    await request(app.getHttpServer())
+      .post('/upload/model')
+      .field('title', 'ICO test')
+      .field('description', 'Unsupported thumbnail')
+      .field('category', 'engineering')
+      .field('license', 'mit')
+      .field('expiresIn', '24')
+      .attach('file', model, 'part.obj')
+      .attach('thumbnailImage', image, 'thumbnail.ico')
+      .expect(400);
+    expect(createUpload).toHaveBeenCalledTimes(count);
+  });
   it('cleans staged files after DTO rejection, missing thumbnail, fake image and model size rejection', async () => {
     await upload().field('userIP', 'forged').expect(400);
     await request(app.getHttpServer())

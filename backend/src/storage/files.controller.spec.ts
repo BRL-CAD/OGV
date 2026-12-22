@@ -81,6 +81,30 @@ describe('FilesController HTTP', () => {
     expect(response.headers['cache-control']).toBe('private, no-store');
     expect(response.headers['x-content-type-options']).toBe('nosniff');
   });
+  it.each([
+    { remaining: 90, expected: 90 },
+    { remaining: 7200, expected: 300 },
+    { remaining: 0.5, expected: 0 },
+  ])('caps thumbnail caching with $remaining seconds left', async ({ remaining, expected }) => {
+    const now = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+    row.expiresIn = 3;
+    row.createdAt = new Date(now - row.expiresIn * 3_600_000 + remaining * 1000);
+    try {
+      await request(app.getHttpServer())
+        .get(`/files/${id}/thumbnail`)
+        .expect('Cache-Control', `private, max-age=${expected}`)
+        .expect(200);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+  it('keeps converted models uncached', async () => {
+    await request(app.getHttpServer())
+      .get(`/files/${id}/converted`)
+      .expect('Cache-Control', 'private, no-store')
+      .expect(200);
+  });
   it('supports Range and HEAD requests', async () => {
     const response = await request(app.getHttpServer())
       .get(`/files/${id}/converted`)

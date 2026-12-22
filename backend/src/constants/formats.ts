@@ -33,4 +33,4 @@ export const OutputFormats = [
   'g',
 ];
 export const MaxFileSize = 20 * 1024 * 1024;
-export const ValidImageFormats = ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'tiff', 'ico', 'webp'];
+export const ValidImageFormats = ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'tiff', 'webp'];
