@@ -3,7 +3,7 @@ import { Logo } from '@components/Logo';
 import { HamburgerRightIcon } from '@icons/HamburgerRight.icon';
 import { LINKS_HOME_DATA } from '@/data/LinksHomeData';
 import Link from 'next/link';
-import { useState } from 'react';
+import { type MouseEvent, useState } from 'react';
 import { PrimaryButton } from './common';
 import { useRouter } from 'next/navigation';
 
@@ -12,6 +12,19 @@ export const NavbarHome = () => {
   const router = useRouter();
   const handleMenuOpen = () => {
     setIsMenuOpen(!isMenuOpen);
+  };
+  const handleLinkClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (
+      event.defaultPrevented ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      event.button !== 0
+    ) {
+      return;
+    }
+    setIsMenuOpen(false);
   };
   return (
     <div className="navbar-home-container">
@@ -31,6 +44,7 @@ export const NavbarHome = () => {
               key={item.label}
               href={item.href}
               className="navbar-home-right-menu-item"
+              onClick={handleLinkClick}
             >
               {item.label}
             </Link>
