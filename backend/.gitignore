@@ -16,3 +16,5 @@ docker-compose.yml
 
 # Upload directories (within source code)
 uploads/
+/storage/
+coverage/

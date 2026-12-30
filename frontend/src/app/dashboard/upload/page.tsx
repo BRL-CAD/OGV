@@ -75,6 +75,7 @@ const UploadPage = () => {
                           type="checkbox"
                           value={format}
                           id={format}
+                          checked={selectedFormats.includes(format)}
                           disabled={isConverted}
                           name={format}
                           onChange={handleFormatChange}
