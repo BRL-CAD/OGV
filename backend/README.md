@@ -116,8 +116,8 @@ checksums, then publishes with a rename within the archive filesystem. It verifi
 the published archive before deleting the source and marking the row archived.
 Verification receipts allow a retry to finish interrupted source deletion.
 
-Conversion limits default to two concurrent gcv processes, twenty queued runs,
-five output formats per request, and a five-minute overall request deadline.
+Conversion limits default to three concurrent gcv processes, twenty queued runs,
+and a five-minute overall request deadline.
 Configure `GCV_CONCURRENCY`, `GCV_MAX_QUEUE`, and `CONVERSION_REQUEST_TIMEOUT_MS`.
 A full queue returns 503. Disconnects cancel queued work and kill running gcv.
 Workspace deletion waits for processing and ZIP writers to finish stopping.
