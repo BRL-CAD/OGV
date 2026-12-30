@@ -3,8 +3,7 @@ import { Paragraph } from './common';
 import { FileInformationData } from '@app-types';
 import { FileExipryCalculate } from '@utils/FileExipryCalculate';
 import { FileSize } from '@utils/FileSize';
-// Backend expiry defaults and maximums are defined in backend/src/config/expiry-policy.ts.
-import { getExpiryPolicy } from '../../../backend/src/config/expiry-policy';
+import { getExpiryPolicy } from '@utils/ExpiryPolicy';
 import { LICENSES } from '@data/Licenses';
 
 interface Props {
@@ -25,7 +24,9 @@ export const FileInformation = ({
 
   const handleLicenseChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const newLicense = e.target.value;
-    const newExpiresIn = newLicense ? getExpiryPolicy(newLicense).defaultHours : 0;
+    const newExpiresIn = newLicense
+      ? getExpiryPolicy(newLicense).defaultHours
+      : 0;
 
     setFileInformation({
       ...fileInformation,

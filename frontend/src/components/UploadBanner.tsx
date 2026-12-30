@@ -76,8 +76,10 @@ export const UploadBanner = ({ fileInformation }: Props) => {
       } catch (error) {
         setIsError(true);
         setError('Upload failed: ' + String(error));
+      } finally {
+        setIsUploading(false);
+        setIsCompleted(true);
       }
-      setIsCompleted(true);
     }
   };
   const handlePreview = () => {
