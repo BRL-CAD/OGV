@@ -38,7 +38,7 @@ export function validateEnvironment(values: Record<string, unknown>): Record<str
     throw new Error('ARCHIVE_ROOT must be outside STORAGE_ROOT');
   }
   const defaults = {
-    GCV_CONCURRENCY: 2,
+    GCV_CONCURRENCY: 3,
     GCV_MAX_QUEUE: 20,
     CONVERSION_REQUEST_TIMEOUT_MS: 300000,
     MIN_FREE_DISK_MB: 256,

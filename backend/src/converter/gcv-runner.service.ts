@@ -31,7 +31,7 @@ export class GcvRunner {
     timeoutMs = CONVERSION_TIMEOUT_MS,
     context: ConversionContext = {}
   ): Promise<void> {
-    const concurrency = this.config?.get<number>('GCV_CONCURRENCY') ?? 2;
+    const concurrency = this.config?.get<number>('GCV_CONCURRENCY') ?? 3;
     const maxQueue = this.config?.get<number>('GCV_MAX_QUEUE') ?? 20;
     if (context.signal?.aborted)
       return Promise.reject(new RequestTimeoutException('Request cancelled'));
