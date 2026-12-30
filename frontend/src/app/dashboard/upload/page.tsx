@@ -33,7 +33,6 @@ const UploadPage = () => {
   const handleFormatChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { value, checked } = e.target;
     if (checked) {
-      if (selectedFormats.length >= 5) return;
       setSelectedFormats([...selectedFormats, value]);
     } else {
       setSelectedFormats(selectedFormats.filter((format) => format !== value));
@@ -77,10 +76,7 @@ const UploadPage = () => {
                           value={format}
                           id={format}
                           checked={selectedFormats.includes(format)}
-                          disabled={
-                            isConverted ||
-                            (selectedFormats.length >= 5 && !selectedFormats.includes(format))
-                          }
+                          disabled={isConverted}
                           name={format}
                           onChange={handleFormatChange}
                         />
@@ -88,9 +84,6 @@ const UploadPage = () => {
                       </div>
                     ))}
                   </form>
-                  <p role="status">
-                    Select up to 5 output formats ({selectedFormats.length}/5 selected).
-                  </p>
                   <PrimaryButton
                     label={
                       isConverted ? 'Converting ...' : 'Convert & Download'

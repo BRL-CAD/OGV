@@ -1,4 +1,5 @@
 import type { NextConfig } from 'next';
+import * as path from 'node:path';
 
 const backend = new URL(
   process.env.NEXT_PUBLIC_BACKEND_URL ?? 'http://localhost:3000'
@@ -8,6 +9,7 @@ if (backend.protocol !== 'http:' && backend.protocol !== 'https:') {
 }
 
 const nextConfig: NextConfig = {
+  turbopack: { root: path.resolve(__dirname, '..') },
   images: {
     remotePatterns: [
       {

@@ -116,8 +116,8 @@ checksums, then publishes with a rename within the archive filesystem. It verifi
 the published archive before deleting the source and marking the row archived.
 Verification receipts allow a retry to finish interrupted source deletion.
 
-Conversion limits default to two concurrent gcv processes, twenty queued runs,
-five output formats per request, and a five-minute overall request deadline.
+Conversion limits default to three concurrent gcv processes, twenty queued runs,
+and a five-minute overall request deadline.
 Configure `GCV_CONCURRENCY`, `GCV_MAX_QUEUE`, and `CONVERSION_REQUEST_TIMEOUT_MS`.
 A full queue returns 503. Disconnects cancel queued work and kill running gcv.
 Workspace deletion waits for processing and ZIP writers to finish stopping.
@@ -141,7 +141,11 @@ their original file URL. Their rows remain available for a separate migration de
 - `GET /` — API identifier.
 - `POST /upload/model` — multipart `file`, `thumbnailImage`, `title`, `description`,
   `category`, `license`, `expiresIn`. The server reads the IP from the request.
-  `expiresIn` accepts a positive integer duration in hours.
+  `expiresIn` optionally accepts a positive integer duration in hours. The backend
+  enforces the policy in `src/config/expiry-policy.ts`. License `unknown` has a
+  default and maximum of 1 hour. Every other supported license has a default and
+  maximum of 24 hours. Omitted expiry uses the license default. Values above the
+  license maximum or invalid durations return 400.
 - `POST /converter/upload` — multipart `file` and `outputFormat`; accepts a single
   format or a JSON array. Returns a file or ZIP. The request workspace remains
   until the download finishes, including interrupted downloads.
@@ -347,10 +351,11 @@ export class CreateModelDto {
   @IsIn(['active', 'inactive'])
   status: string;
 
+  @IsOptional()
+  @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(365)
-  expiresIn: number;
+  expiresIn?: number;
 }
 ```
 

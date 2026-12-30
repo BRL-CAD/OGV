@@ -8,6 +8,7 @@ import { validateFileInformation } from '@utils/FileUploadValidation';
 import { toast } from 'react-toastify';
 import { ModelPreviewModal } from '@components/ModelPreviewModal';
 import { Uploading } from './common/Uploading';
+import { getUploadErrorMessage } from '@utils/UploadErrorMessage';
 import { useRouter } from 'next/navigation';
 
 interface Props {
@@ -63,9 +64,10 @@ export const UploadBanner = ({ fileInformation }: Props) => {
               setError('Upload failed');
             }
           } else {
-            const error = await response.text();
+            const message = await getUploadErrorMessage(response);
             setIsError(true);
-            setError(error);
+            setError(message);
+            toast.error(message);
           }
         } else {
           setIsError(true);

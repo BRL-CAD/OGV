@@ -1,3 +1,6 @@
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { ConversionRequestDto } from './dto/conversion-request.dto';
 import { ConfigService } from '@nestjs/config';
 import { promises as fs } from 'fs';
 import * as os from 'os';
@@ -25,6 +28,14 @@ describe('ConverterService', () => {
     expect(await fs.readFile(single.filePath, 'utf8')).toBe('geometry');
     const multiple = await service.convertToMultipleFormats(file, ['stl', 'ply'], root);
     expect((await fs.readFile(multiple.filePath)).subarray(0, 2).toString()).toBe('PK');
+  });
+  it('validates and converts more than five supported output formats', async () => {
+    const formats = ['stl', 'ply', 'vrml', '3mf', 'asc', 'x'];
+    const dto = plainToInstance(ConversionRequestDto, { outputFormat: JSON.stringify(formats) });
+    expect(await validate(dto)).toHaveLength(0);
+    const result = await service.convertToMultipleFormats(file, dto.outputFormat, root);
+    expect(convert).toHaveBeenCalledTimes(formats.length);
+    expect((await fs.readFile(result.filePath)).subarray(0, 2).toString()).toBe('PK');
   });
   it.each([
     { formats: [] },

@@ -43,7 +43,6 @@ export class ConverterService {
     if (
       !InputFormats.includes(inputFormat) ||
       !formats.length ||
-      formats.length > 5 ||
       new Set(formats).size !== formats.length ||
       formats.some((format) => !OutputFormats.includes(format) || format === inputFormat)
     ) {
