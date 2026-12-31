@@ -1,19 +1,13 @@
 import { Module } from '@nestjs/common';
 import { UploadService } from './upload.service';
 import { UploadController } from './upload.controller';
-import { PrismaModule } from 'src/prisma/prisma.module';
-import { ThrottlerModule } from '@nestjs/throttler';
-import { ConverterModule } from 'src/converter/converter.module';
+import { PrismaModule } from '../prisma/prisma.module';
+import { ConverterModule } from '../converter/converter.module';
+import { WorkspaceInterceptor } from '../storage/workspace.interceptor';
 
 @Module({
-  imports: [
-    PrismaModule,
-    ThrottlerModule.forRoot({
-      throttlers: [{ ttl: 600000, limit: 100 }],
-    }),
-    ConverterModule,
-  ],
-  providers: [UploadService],
+  imports: [PrismaModule, ConverterModule],
+  providers: [UploadService, WorkspaceInterceptor],
   controllers: [UploadController],
 })
 export class UploadModule {}

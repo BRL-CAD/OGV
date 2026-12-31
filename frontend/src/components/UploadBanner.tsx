@@ -8,6 +8,7 @@ import { validateFileInformation } from '@utils/FileUploadValidation';
 import { toast } from 'react-toastify';
 import { ModelPreviewModal } from '@components/ModelPreviewModal';
 import { Uploading } from './common/Uploading';
+import { getUploadErrorMessage } from '@utils/UploadErrorMessage';
 import { useRouter } from 'next/navigation';
 
 interface Props {
@@ -31,9 +32,6 @@ export const UploadBanner = ({ fileInformation }: Props) => {
       setError('');
       try {
         const url = process.env.NEXT_PUBLIC_UPLOAD_URL;
-        const ipResponse = await fetch('https://api.ipify.org?format=json');
-        const ipData = await ipResponse.json();
-        const userIP: string = ipData.ip;
         const formData = new FormData();
         if (fileInformation.file) {
           formData.append('file', fileInformation.file);
@@ -48,7 +46,6 @@ export const UploadBanner = ({ fileInformation }: Props) => {
         formData.append('category', fileInformation.category);
         formData.append('license', fileInformation.license);
         formData.append('expiresIn', fileInformation.expiresIn.toString());
-        formData.append('userIP', userIP);
         if (url) {
           const response = await fetch(url, {
             method: 'POST',
@@ -67,9 +64,10 @@ export const UploadBanner = ({ fileInformation }: Props) => {
               setError('Upload failed');
             }
           } else {
-            const error = await response.text();
+            const message = await getUploadErrorMessage(response);
             setIsError(true);
-            setError(error);
+            setError(message);
+            toast.error(message);
           }
         } else {
           setIsError(true);
