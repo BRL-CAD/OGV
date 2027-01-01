@@ -1,18 +1,13 @@
-import { Test, TestingModule } from '@nestjs/testing';
 import { ConverterController } from './converter.controller';
+import { ConverterService } from './converter.service';
 
 describe('ConverterController', () => {
-  let controller: ConverterController;
-
-  beforeEach(async () => {
-    const module: TestingModule = await Test.createTestingModule({
-      controllers: [ConverterController],
-    }).compile();
-
-    controller = module.get<ConverterController>(ConverterController);
-  });
-
-  it('should be defined', () => {
-    expect(controller).toBeDefined();
+  it('rejects a missing file before invoking conversion', async () => {
+    const service = { convertToMultipleFormats: jest.fn() };
+    const controller = new ConverterController(service as unknown as ConverterService);
+    await expect(
+      controller.uploadFile(undefined, { outputFormat: ['obj'] }, {} as never, {} as never)
+    ).rejects.toThrow('required');
+    expect(service.convertToMultipleFormats).not.toHaveBeenCalled();
   });
 });

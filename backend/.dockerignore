@@ -4,3 +4,9 @@ dist
 .vscode
 Dockerfile
 *.log
+.env
+.env.*
+!.env.sample
+storage
+uploads
+coverage

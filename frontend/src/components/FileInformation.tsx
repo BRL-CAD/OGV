@@ -3,6 +3,7 @@ import { Paragraph } from './common';
 import { FileInformationData } from '@app-types';
 import { FileExipryCalculate } from '@utils/FileExipryCalculate';
 import { FileSize } from '@utils/FileSize';
+import { getExpiryPolicy } from '@utils/ExpiryPolicy';
 import { LICENSES } from '@data/Licenses';
 
 interface Props {
@@ -23,8 +24,9 @@ export const FileInformation = ({
 
   const handleLicenseChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const newLicense = e.target.value;
-    const newExpiresIn =
-      newLicense === 'unknown' ? 1 : newLicense === '' ? 0 : 24;
+    const newExpiresIn = newLicense
+      ? getExpiryPolicy(newLicense).defaultHours
+      : 0;
 
     setFileInformation({
       ...fileInformation,

@@ -7,13 +7,6 @@ export { PreviewIcon } from './Preview.icon';
 export { CrossIcon } from './Cross.icon';
 export { FileIcon } from './File.icon';
 export { SearchIcon } from './Search.icon';
-export { PlusIcon } from './Plus.icon';
-export { HamburgerRightIcon } from './HamburgerRight.icon';
-export { FacebookIcon } from './Facebook.icon';
-export { GithubIcon } from './Github.icon';
-export { LinkedInIcon } from './LinkedIn.icon';
-export { XIcon } from './X.icon';
-export { YoutubeIcon } from './Youtube.icon';
 
 export type IconProps = {
   onClick?: (_?: MouseEvent<SVGSVGElement>) => void;

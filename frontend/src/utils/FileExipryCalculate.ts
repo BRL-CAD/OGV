@@ -1,9 +1,4 @@
 export const FileExipryCalculate = (expiresIn: number) => {
-  if (expiresIn === 1) {
-    return '1 hour';
-  } else if (expiresIn === 24) {
-    return '24 hours';
-  } else {
-    return 'Please select the License';
-  }
+  if (expiresIn <= 0) return 'Please select the License';
+  return `${expiresIn} ${expiresIn === 1 ? 'hour' : 'hours'}`;
 };
