@@ -46,14 +46,15 @@ const ExplorePage = () => {
   }, []);
 
   useEffect(() => {
-    if (searchTerm.trim() === '') {
+    const query = searchTerm.trim().toLowerCase();
+    if (query === '') {
       setFilteredModels(models);
     } else {
       const filtered = models.filter(
         (model) =>
-          model.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          model.category.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          model.description.toLowerCase().includes(searchTerm.toLowerCase())
+          model.title.toLowerCase().includes(query) ||
+          model.category.toLowerCase().includes(query) ||
+          model.description.toLowerCase().includes(query)
       );
       setFilteredModels(filtered);
     }
